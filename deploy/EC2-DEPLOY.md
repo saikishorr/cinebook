@@ -110,10 +110,10 @@ sudo systemctl restart cinebook
 ### Database changes when updating an existing server
 
 `schema.sql` is only for a new, empty database. On a server that already has data, apply each new
-migration once, in order, after `git pull` and before restarting. For this release, that means 018 to 021:
+migration once, in order, after `git pull` and before restarting. For this release, that means 018 to 022:
 
 ```bash
-for m in 018_integrity 019_admin_scope 020_email 021_venue_admin; do
+for m in 018_integrity 019_admin_scope 020_email 021_venue_admin 022_ticket_checkin; do
   psql "postgresql://cinebook:CHANGE_ME@localhost/moviebooking" -v ON_ERROR_STOP=1 -f db/migrations/$m.sql || break
 done
 ```
@@ -149,3 +149,9 @@ sudo certbot --nginx -d yourdomain.com
 ```
 
 After that, change `CORS_ORIGINS` and `PUBLIC_SITE_URL` to `https://yourdomain.com` and restart the service.
+
+## Ticket scanner app
+
+In the CineBook Scanner app (`scanner-app/release/CineBookScanner.apk`), enter `http://<ELASTIC-IP>/api` as the
+server, or `https://<your-domain>/api` once HTTPS is set up. Sign in with a staff account; a Support role is
+enough for door staff. Use an Elastic IP, so the address doesn't change when the instance restarts.

@@ -5,7 +5,7 @@ from app.config import settings
 from app.db import create_pool
 from app.logging_config import configure_logging, RequestIdMiddleware
 from app.routers import movies, shows, holds, bookings, chat_links, demo_phone, help, chat
-from app.routers import cinemas, admin, admin_console, auth
+from app.routers import cinemas, admin, admin_console, admin_venues, auth, payments, menus
 from app.admin_auth import AdminNoCacheMiddleware
 
 @asynccontextmanager
@@ -15,11 +15,15 @@ async def lifespan(app: FastAPI):
     pool = create_pool(settings.database_url)
     pool.open()
     app.state.pool = pool
+    from app.maintenance import run_once, start_maintenance
+    maintenance = None
     try:
-        from app.queue import sweep_local
-        sweep_local()
+        run_once()
+        maintenance = start_maintenance()
         yield
     finally:
+        if maintenance:
+            maintenance.stop()
         pool.close()
 
 api_prefix = settings.api_prefix
@@ -38,10 +42,13 @@ app.include_router(movies.router, prefix=api_prefix)
 app.include_router(cinemas.router, prefix=api_prefix)
 app.include_router(admin.router, prefix=api_prefix)
 app.include_router(admin_console.router, prefix=api_prefix)
+app.include_router(admin_venues.router, prefix=api_prefix)
+app.include_router(menus.router, prefix=api_prefix)
 app.include_router(auth.router, prefix=api_prefix)
 app.include_router(shows.router, prefix=api_prefix)
 app.include_router(holds.router, prefix=api_prefix)
 app.include_router(bookings.router, prefix=api_prefix)
+app.include_router(payments.router, prefix=api_prefix)
 app.include_router(chat_links.router, prefix=api_prefix)   # Phase 2
 app.include_router(demo_phone.router, prefix=api_prefix)   # Phase 2
 app.include_router(help.router, prefix=api_prefix)         # Phase 3

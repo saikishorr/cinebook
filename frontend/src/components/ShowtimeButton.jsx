@@ -17,7 +17,7 @@ export default function ShowtimeButton({ show, compact = false }) {
     ) : (
       <Link className={`time-pill fill-${level}`} to={`/shows/${show.id}`} title={title} aria-label={title}>
         {formatTime(show.start_time)}
-        <small>{format || FILL_TEXT[level]}</small>
+        <small>{show.screen_name}{format ? ` · ${format}` : ''}</small>
       </Link>
     )
   }

@@ -7,14 +7,13 @@
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%2B-4169E1?logo=postgresql&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)
 
-CineBook is a full-stack movie ticket booking system, built step by step as a learning and training
-project. A customer browses real Pune cinemas, picks seats on a live seat map, holds them for 5 minutes,
-pays (simulated) and gets a confirmation email plus a demo SMS. The SMS links to a chat assistant
-that answers questions about that booking.
+CineBook is a full-stack movie ticket booking website for Pune. A customer browses films and cinemas,
+picks seats on a live seat map, holds them, pays through the **Razorpay** payment gateway and gets a
+confirmation email plus an SMS. The SMS links to a chat assistant that answers questions about that
+booking. Upcoming films open for **advance booking** from their release date.
 
-> **Training project.** Every showtime, price, auditorium and seat map is generated.
-> **DEMO TICKET - not valid for entry.** CineBook is not affiliated with any cinema, and no real SMS,
-> email or payment is ever sent.
+> With Razorpay **test keys** (`rzp_test_...`) no real
+> money moves until you switch to live keys.
 
 ---
 
@@ -22,25 +21,35 @@ that answers questions about that booking.
 
 **For customers**
 - Browse now-showing films (TMDB metadata) and 20 curated real Pune cinemas.
+- **Multiple theatres in multiple cities**, each with several screens: City → Theatre → Movie → Show (screen shown) → Seats.
+- **Food & beverages with tickets**: an optional checkout step with the theatre's menu; one grand total for tickets and food.
 - Weekly programmes (Friday to Thursday) with day tabs and showtimes per cinema.
 - Interactive seat maps with Regular, Prime, Recliner and accessible seats, and aisles.
 - 5-minute seat holds with a countdown, so two people can never book the same seat.
+- **Online payment with Razorpay** (UPI, cards, net banking, wallets); seats stay reserved for 15 minutes while paying.
+- **Coming soon and advance booking**: films are only scheduled from their release date.
 - Dynamic pricing: weekend and evening surcharges, and premium formats.
-- Accounts (`/register`, `/my-bookings`), find a booking, and cancellation with a cut-off time.
-- Confirmation email and a **demo SMS** with a link to a booking-aware **chat assistant** (Gemini).
-- A Help page, plus a "Demo Phone" inbox that shows the SMS messages.
+- Accounts (`/register`, `/my-bookings`), find a booking, and cancellation with a cut-off time and an automatic refund.
+- Confirmation email and an **SMS** with a link to a booking-aware **chat assistant** (Gemini).
+- A Help page, plus an SMS inbox page that shows the booking messages.
 
 **For staff (admin console at `/admin`)**
 - Dashboard, bookings, customers, films, cinemas and shows.
+- Add and edit theatres, add screens with their seat layout (rows × seats, Classic/Premium/Recliner rows), schedule shows (overlaps refused), and manage each theatre's menu (out of stock).
 - Roles (Super admin, Manager, Support) enforced by the API, and an audit log of every staff change.
 - Add films from TMDB or by hand; activating a film schedules it straight away.
 
 **Engineering**
 - Seat holds in PostgreSQL with a unique (show, seat) key and an expiry time, so a seat can never be double-booked.
-- Confirmation runs right after each booking and is safe to repeat: nothing is charged twice, and no duplicate SMS is written.
-- Stale pending bookings are swept automatically, which frees their seats.
+  Holds belong to the account that made them, and an account has one open checkout at a time.
+- Payments are trusted only when Razorpay's HMAC-SHA256 signature verifies, and the paid amount is then read back
+  from Razorpay's API; the amount is fixed by the server.
+- At most one payment pays for a booking. A duplicate payment, a payment for a cancelled show, or a payment that
+  arrives after the seats were resold is refunded automatically; refunds are retried until Razorpay accepts them.
+- A background job checks unfinished payments with Razorpay, expires unpaid bookings (freeing their seats) and retries refunds.
+- A postponed release cancels and refunds bookings for shows before the new date.
 - Versioned SQL migrations (with down scripts), rate limiting, structured logging with request IDs.
-- Demo emails saved as `.eml` files in `backend/outbox/`, so nothing leaves your machine.
+- Emails are written as `.eml` files to `backend/outbox/` (connect a mail service to deliver them).
 - CI on every push: ruff, pytest against a real PostgreSQL (Python 3.12 and 3.13), oxlint and a frontend build.
 
 ## Architecture
@@ -50,16 +59,19 @@ flowchart LR
     U[Customer / Staff browser] --> FE[React SPA<br/>Vite dev server :5173]
     FE -->|REST / JSON| API[FastAPI :8000]
     API --> DB[(PostgreSQL<br/>bookings, seat holds,<br/>chat links, SMS)]
-    API -->|after each booking| W[Confirmation worker<br/>in-process]
+    FE -->|pay| PG[Razorpay<br/>payment page]
+    PG -->|signed result| API
+    API -->|after payment| W[Confirmation worker<br/>in-process]
     W --> DB
-    W --> OUT[backend/outbox/<br/>demo emails]
+    W --> OUT[backend/outbox/<br/>emails]
     API --> LLM[Gemini API<br/>chat assistant]
     API -.->|import scripts| TMDB[TMDB / OpenStreetMap]
 ```
 
-**Booking flow:** hold seats → create booking (`PENDING`) → confirmation worker marks it `CONFIRMED`,
-writes the chat link and demo SMS, releases the hold and writes the email → the customer opens the SMS
-link and chats with the assistant.
+**Booking flow:** hold seats (5 min) → create booking (`PENDING`, seats reserved for 15 min) → pay on Razorpay →
+Razorpay returns a signed result → the API verifies it, reads the payment back from Razorpay, marks the booking `CONFIRMED`, writes the chat link and SMS,
+releases the hold and writes the email → the customer opens the SMS link and chats with the assistant.
+An unpaid booking becomes `FAILED` when its time runs out; a cancelled one is refunded through Razorpay.
 
 ## Tech stack
 
@@ -78,7 +90,7 @@ link and chats with the assistant.
 |---|---|
 | [`backend/`](backend) | FastAPI app (`app/`), routers, chat engine, tests, chat evaluation |
 | [`frontend/`](frontend) | React website: customer pages, seat map, chat panel, admin console |
-| [`worker/`](worker) | Booking confirmation and demo SMS, run by the API after each booking |
+| [`worker/`](worker) | Booking confirmation and SMS, run by the API after each successful payment |
 | [`db/`](db) | `schema.sql`, seed data, migrations `002` to `013`, cinema and seat-layout data, SQL tests |
 | [`scripts/`](scripts) | Local setup and run, cinema/movie importers, show scheduler, admin creation, Gemini check |
 | [`docs/`](docs) | Project journal, operations guide, design notes |
@@ -93,7 +105,7 @@ You need **Windows PowerShell 5.1**, **Python 3.12 or 3.13**, **Node 24** and **
 py -3.12 -m venv .venv
 .\.venv\Scripts\python -m pip install -r backend\requirements-dev.txt
 
-# 2. Configuration: set DATABASE_URL (and optionally the demo SMS, Gemini and TMDB values)
+# 2. Configuration: set DATABASE_URL and the Razorpay keys (and optionally the SMS, Gemini and TMDB values)
 Copy-Item backend\.env.example backend\.env
 Copy-Item frontend\.env.example frontend\.env
 notepad backend\.env
@@ -122,6 +134,31 @@ still work, but conversational chat replies need a model. `python scripts\check-
 key and saves a working model. `TMDB_API_KEY` is only needed to import films.
 See [START-HERE.md](START-HERE.md) for the full walkthrough.
 
+## Payments (Razorpay)
+
+Super admins choose the payment gateway at **/admin/payments**:
+
+- **Razorpay**: customers pay on Razorpay's hosted page (UPI, cards, net banking, wallets). Needs the key id
+  and key secret. `rzp_test_...` keys take test payments; `rzp_live_...` keys take real money.
+- **Test payments**: CineBook's own test payment page, where the customer chooses whether the payment succeeds
+  or fails. No money moves and no keys are needed. Set `ALLOW_TEST_PAYMENTS=false` on a live site to remove it.
+
+Until a super admin chooses, CineBook uses Razorpay when its keys are set, otherwise test payments.
+Payments already started always finish (and are refunded) on the gateway they began with.
+
+To set up Razorpay:
+
+1. In the Razorpay Dashboard, open **Account & Settings › API Keys** (in Test Mode) and generate a key.
+2. Put them in `backend/.env` as `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`, and set `PUBLIC_API_URL` to the
+   address of this API as your browser reaches it (`http://localhost:8000` locally).
+3. Restart the API and switch to Razorpay at `/admin/payments` if test payments were chosen earlier.
+   At checkout the customer is sent to a Razorpay payment link for the exact amount; pay with Razorpay's test
+   UPI id or test cards. Razorpay sends the browser back to `PUBLIC_API_URL/payments/razorpay/callback`.
+4. Optional, for a public server: in **Account & Settings › Webhooks** add
+   `PUBLIC_API_URL/payments/razorpay/webhook` with the event `payment_link.paid`, choose a secret and save it
+   as `RAZORPAY_WEBHOOK_SECRET`. Without it, the background job still checks unfinished payments every few minutes.
+5. To go live, complete Razorpay's activation and replace the keys with the `rzp_live_...` pair.
+
 ## Configuration
 
 Copy each `.env.example` to `.env`. These are the main backend settings:
@@ -131,9 +168,15 @@ Copy each `.env.example` to `.env`. These are the main backend settings:
 | `DATABASE_URL` | PostgreSQL connection string | `postgresql://user:pass@localhost:5432/moviebooking` |
 | `HOLD_SECONDS` | Seat hold duration | `300` |
 | `CORS_ORIGINS` | Allowed website origins | `http://localhost:5173` |
+| `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` | Razorpay API key id and secret (keep the secret out of git) | `rzp_test_...` |
+| `RAZORPAY_WEBHOOK_SECRET` | Optional secret for the `payment_link.paid` webhook | *(empty)* |
+| `PUBLIC_API_URL` | This API's address as the browser reaches it (Razorpay returns here) | `http://localhost:8000` |
+| `ALLOW_TEST_PAYMENTS` | Allow the built-in test payment page (switch at `/admin/payments`) | `true` |
+| `PAYMENT_WINDOW_MINUTES` | How long seats stay reserved while paying | `15` |
+| `ADVANCE_BOOKING_DAYS` | How early an upcoming film opens for booking | `30` |
 | `API_PREFIX` | Path prefix for the API (empty = `/`) | *(empty)* |
-| `SMS_DEMO_NUMBERS` | Numbers allowed to receive a demo SMS | `+919800000000` |
-| `DEMO_PHONE_ACCESS_CODE` | Code that opens the Demo Phone inbox | your choice |
+| `SMS_DEMO_NUMBERS` | Numbers that receive booking SMS | `+919800000000` |
+| `DEMO_PHONE_ACCESS_CODE` | Code that opens the SMS inbox page | your choice |
 | `CHAT_PROVIDER` / `CHAT_MODEL_ID` / `GEMINI_API_KEY` | Chat assistant model | `gemini` / model id / your key |
 | `TMDB_API_KEY` | Film import and admin film search | your key |
 | `CANCEL_CUTOFF_MINUTES` | Latest cancellation before the show | `120` |
@@ -151,13 +194,14 @@ Copy each `.env.example` to `.env`. These are the main backend settings:
 Push-Location frontend; npm run lint; npm run build; Pop-Location
 ```
 
-The tests use fakes for TMDB and model calls and never touch the network. Database tests use a local
+The tests use fakes for Razorpay, TMDB and model calls and never touch the network. Database tests use a local
 PostgreSQL and are skipped when it is unreachable. With the real model, the chat assistant passed
 **39 of 39** evaluation questions in 8 groups ([report](backend/eval/chat_eval_report.md)).
 
 ## Documentation
 
 - [START-HERE.md](START-HERE.md): setup, what is (and is not) included, safety, accounts and roles
+- [docs/THEATRES-AND-FOOD.md](docs/THEATRES-AND-FOOD.md): multiple theatres & screens, food & beverages: ER diagram, migration, API, how to test
 - [docs/OPERATIONS.md](docs/OPERATIONS.md): cinema/film imports, editable seat layouts, film admin, weekly programmes
 - [docs/PROJECT-JOURNAL.md](docs/PROJECT-JOURNAL.md): how the project was built, decisions and problems solved
 - [docs/phase3-chatbot-design.md](docs/phase3-chatbot-design.md): chat assistant design
@@ -167,9 +211,10 @@ PostgreSQL and are skipped when it is unreachable. With the real model, the chat
 | Phase | Scope |
 |---|---|
 | 1 | Booking system: database, API, seat holds, website, booking confirmation and email |
-| 2 | Booking SMS with a chat link (demo inbox, consent, rate limits) |
+| 2 | Booking SMS with a chat link (SMS inbox, consent, rate limits) |
 | 3 | Chat assistant (Gemini): booking-aware, read-only, refuses off-topic questions |
 | 4 | Real Pune cinemas, editable seat layouts, weekly programmes, TMDB films, customer accounts, role-based admin console and audit log |
+| 5 | Online payments and refunds, release dates and advance booking, hold ownership and anti-hoarding limits |
 
 ## Acknowledgements
 

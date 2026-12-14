@@ -5,8 +5,12 @@ import ErrorState from '../../components/ErrorState'
 import Toast from '../../components/Toast'
 import { formatTime, money, nextDays } from '../../utils/format'
 import { ReasonDialog, StatusPill, useToast } from './ui'
+import { AddTheatreForm, MenuPanel, ScheduleShowForm, ScreensPanel, TheatreDetails } from './VenueTools'
 
-// Cinemas (switch a venue on or off) and each cinema's shows by day (occupancy, revenue, cancel a show).
+const TABS = [['shows', 'Shows'], ['screens', 'Screens'], ['menu', 'Food menu'], ['details', 'Details']]
+
+// Theatres (add, edit, switch on or off), their screens and seat layouts, shows by day (schedule, cancel)
+// and each theatre's food & beverage menu.
 export default function CinemasAdmin({ can, onSignOut }) {
   const [cinemas, setCinemas] = useState(null)
   const [selectedId, setSelectedId] = useState(null)
@@ -19,6 +23,9 @@ export default function CinemasAdmin({ can, onSignOut }) {
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useToast()
   const [reload, setReload] = useState(0)
+  const [tab, setTab] = useState('shows')
+  const [adding, setAdding] = useState(false)
+  const [scheduling, setScheduling] = useState(false)
 
   const fail = useCallback(requestError => {
     if (requestError.status === 401) onSignOut()
@@ -89,16 +96,24 @@ export default function CinemasAdmin({ can, onSignOut }) {
   return (
     <div className="admin-section">
       <div className="section-heading admin-head">
-        <div><span className="eyebrow">VENUES</span><h1 className="admin-title">Cinemas & shows</h1></div>
+        <div><span className="eyebrow">VENUES</span><h1 className="admin-title">Theatres, screens & shows</h1></div>
+        {can('cinemas.manage') && !adding && <button type="button" className="button primary" onClick={() => setAdding(true)}>+ Add theatre</button>}
       </div>
+      {adding && (
+        <section className="panel admin-card">
+          <h2>Add a theatre</h2>
+          <AddTheatreForm notify={setToast} onCancel={() => setAdding(false)}
+                          onCreated={created => { setAdding(false); setCinemas(current => [created, ...current]); setSelectedId(created.id); setTab('screens') }} />
+        </section>
+      )}
       {error ? <ErrorState message={error} /> : !cinemas ? <p className="muted">Loading cinemas…</p> : (
         <div className="admin-split">
           <ul className="cinema-picker" aria-label="Cinemas">
             {cinemas.map(cinema => (
               <li key={cinema.id} className={cinema.id === selectedId ? 'active' : ''}>
-                <button type="button" onClick={() => { setSelectedId(cinema.id); setShows(null) }}>
+                <button type="button" onClick={() => { setSelectedId(cinema.id); setShows(null); setScheduling(false) }}>
                   <strong>{cinema.name}</strong>
-                  <small>{cinema.area} · {cinema.screens_count} screens · {cinema.upcoming_shows} shows</small>
+                  <small>{cinema.city} · {cinema.area} · {cinema.screens_count} screens · {cinema.upcoming_shows} shows</small>
                 </button>
                 {can('cinemas.manage') && (
                   <label className="switch" title={cinema.is_active ? 'Showing on CineBook' : 'Hidden'}>
@@ -114,8 +129,25 @@ export default function CinemasAdmin({ can, onSignOut }) {
             {!selected ? <p className="muted">Choose a cinema.</p> : (
               <>
                 <h2>{selected.name} <small>{selected.chain} · {selected.seats_total.toLocaleString('en-IN')} seats · {selected.bookings_7_days} bookings in 7 days</small></h2>
-                {!selected.is_active && <p className="admin-note">This cinema is switched off: customers cannot see or book it.</p>}
+                {!selected.is_active && <p className="admin-note">This theatre is switched off: customers cannot see or book it.</p>}
+                <div className="chip-row venue-tabs" role="tablist" aria-label="Theatre sections">
+                  {TABS.map(([value, label]) => (
+                    <button type="button" role="tab" key={value} aria-selected={tab === value} className={`chip ${tab === value ? 'active' : ''}`}
+                            onClick={() => setTab(value)}>{label}</button>
+                  ))}
+                </div>
+                {tab === 'screens' && <ScreensPanel key={selected.id} cinema={selected} canManage={can('cinemas.manage')} notify={setToast} onChanged={() => setReload(value => value + 1)} />}
+                {tab === 'menu' && <MenuPanel key={selected.id} cinema={selected} canManage={can('cinemas.manage')} notify={setToast} />}
+                {tab === 'details' && <TheatreDetails key={selected.id} cinema={selected} canManage={can('cinemas.manage')} notify={setToast}
+                                                      onSaved={saved => setCinemas(current => current.map(item => (item.id === saved.id ? saved : item)))} />}
+                {tab === 'shows' && <>
                 <DayTabs days={days} value={day} onChange={next => { setDay(next); setShows(null) }} />
+                {can('shows.manage') && (scheduling ? (
+                  <div className="schedule-box">
+                    <h3>Schedule a show <button type="button" className="link-button" onClick={() => setScheduling(false)}>Close</button></h3>
+                    <ScheduleShowForm key={selected.id} cinema={selected} day={day} notify={setToast} onScheduled={() => setReload(value => value + 1)} />
+                  </div>
+                ) : <button type="button" className="button print-button schedule-open" onClick={() => setScheduling(true)}>+ Schedule a show on this day</button>)}
                 {!shows ? <p className="muted">Loading shows…</p> : shows.length === 0 ? <p className="muted">No shows on this day.</p> : (
                   byScreen.map(([screen, rows]) => (
                     <div className="screen-block" key={screen}>
@@ -130,7 +162,7 @@ export default function CinemasAdmin({ can, onSignOut }) {
                               return (
                                 <tr key={show.id}>
                                   <td>{formatTime(show.start_time)}</td>
-                                  <td>{show.movie_title}</td>
+                                  <td>{show.movie_title}{show.source === 'ADMIN' && <small className="admin-badge-inline">added by staff</small>}</td>
                                   <td>{show.seats_sold}/{show.seats_total}</td>
                                   <td><div className="occupancy" aria-label={`${pct}% sold`}><div style={{ width: `${pct}%` }} /></div><small>{pct}%</small></td>
                                   <td>{money(show.revenue)}</td>
@@ -147,6 +179,7 @@ export default function CinemasAdmin({ can, onSignOut }) {
                     </div>
                   ))
                 )}
+                </>}
               </>
             )}
           </section>

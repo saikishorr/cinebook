@@ -18,16 +18,19 @@ def _connection():
         raise StoreUnavailable("PostgreSQL seat hold operation failed") from error
 
 
-def create_hold(hold_id, show_id, seat_ids, expires_at, created_at):
+def create_hold(hold_id, show_id, seat_ids, expires_at, created_at, user_id=None):
     expiry = datetime.fromtimestamp(expires_at, timezone.utc)
     with _connection() as connection, connection.transaction(), connection.cursor() as cursor:
+        if user_id is not None:
+            # One open checkout per account: a new hold releases the customer's earlier, unbooked holds.
+            cursor.execute("DELETE FROM seat_holds WHERE user_id = %s AND booking_ref IS NULL", (user_id,))
         # Sorted inserts give competing requests the same lock order.
         cursor.execute("DELETE FROM seat_hold_seats WHERE show_id = %s AND seat_id = ANY(%s) AND expires_at <= now()",
                        (show_id, seat_ids))
         cursor.execute("DELETE FROM seat_holds WHERE expires_at <= now() AND booking_ref IS NULL")
-        cursor.execute("""INSERT INTO seat_holds (hold_id, show_id, seat_ids, expires_at, created_at)
-                          VALUES (%s, %s, %s, %s, %s)""",
-                       (hold_id, show_id, seat_ids, expiry, datetime.fromtimestamp(created_at, timezone.utc)))
+        cursor.execute("""INSERT INTO seat_holds (hold_id, show_id, seat_ids, expires_at, created_at, user_id)
+                          VALUES (%s, %s, %s, %s, %s, %s)""",
+                       (hold_id, show_id, seat_ids, expiry, datetime.fromtimestamp(created_at, timezone.utc), user_id))
         cursor.execute("""INSERT INTO seat_hold_seats (show_id, seat_id, hold_id, expires_at)
                           SELECT %s, id, %s, %s FROM unnest(%s::bigint[]) AS id ORDER BY id
                           ON CONFLICT DO NOTHING RETURNING seat_id""", (show_id, hold_id, expiry, seat_ids))

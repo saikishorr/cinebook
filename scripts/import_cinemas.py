@@ -162,7 +162,8 @@ def import_cinemas(connection, cinemas):
                               ON CONFLICT (osm_id) DO UPDATE SET name = EXCLUDED.name, chain = EXCLUDED.chain,
                               area = EXCLUDED.area, address = EXCLUDED.address, city = EXCLUDED.city,
                               latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude, is_active = TRUE""", cinemas)
-        cursor.execute("UPDATE cinemas SET is_active = FALSE WHERE osm_id IS NULL OR NOT (osm_id = ANY(%s))",
+        cursor.execute("""UPDATE cinemas SET is_active = FALSE WHERE (osm_id IS NULL OR NOT (osm_id = ANY(%s)))
+                          AND (source_key IS NULL OR (source_key NOT LIKE 'admin:%%' AND source_key NOT LIKE 'seed:%%'))""",
                        ([c["osm_id"] for c in cinemas],))
         cursor.execute("SELECT osm_id, id FROM cinemas WHERE osm_id = ANY(%s)", ([c["osm_id"] for c in cinemas],))
         ids = {row[0]: row[1] for row in cursor.fetchall()}
@@ -263,7 +264,9 @@ def import_curated(connection, cinemas, relayout=False, layout_root=None, schedu
                 cursor.execute("""UPDATE shows SET recliner_price = CASE WHEN %s THEN round(premium_price * 1.8 / 10) * 10 ELSE NULL END
                                   WHERE screen_id = %s AND start_time > now()""",
                                (any(s["seat_type"] == "RECLINER" for s in seats), screen["id"]))
-        cursor.execute("UPDATE cinemas SET is_active = FALSE WHERE source_key IS NULL OR NOT (source_key = ANY(%s))",
+        # Theatres added in the admin console (admin:...) or by db/seed.sql (seed:...) are not the importer's to switch off.
+        cursor.execute("""UPDATE cinemas SET is_active = FALSE WHERE source_key IS NULL
+                          OR (source_key NOT LIKE 'admin:%%' AND source_key NOT LIKE 'seed:%%' AND NOT (source_key = ANY(%s)))""",
                        ([c["key"] for c in cinemas],))
         if schedule:
             result.update(schedule_shows(connection))

@@ -19,6 +19,7 @@ from app.holds.base import SeatsUnavailable
 from app.logging_config import request_id
 from app.phone import normalize_phone
 from app.routers import bookings
+from tests.conftest import FakeRazorpay, free_start, pay
 
 
 @pytest.fixture
@@ -27,7 +28,7 @@ def show(database_url):
     with psycopg.connect(database_url, autocommit=True, row_factory=dict_row) as conn:
         screen = conn.execute("SELECT sc.id FROM screens sc JOIN cinemas ci ON ci.id = sc.cinema_id WHERE ci.is_active ORDER BY sc.id LIMIT 1").fetchone()["id"]
         movie = conn.execute("SELECT id FROM movies WHERE is_active ORDER BY id LIMIT 1").fetchone()["id"]
-        start = datetime.now(timezone.utc) + timedelta(days=3, microseconds=secrets.randbelow(1000000))
+        start = free_start(conn, screen, movie, datetime.now(timezone.utc) + timedelta(days=3, microseconds=secrets.randbelow(1000000)))
         row = conn.execute("""INSERT INTO shows (movie_id, screen_id, start_time, regular_price, premium_price)
                               VALUES (%s, %s, %s, 200, 350) RETURNING id""", (movie, screen, start)).fetchone()
         seats = [r["id"] for r in conn.execute("SELECT id FROM seats WHERE screen_id = %s ORDER BY id", (screen,))]
@@ -46,13 +47,17 @@ def _hold(client, show, index=0):
     return response.json()["hold_id"]
 
 
-def _book(client, show, **extra):
+def _book(client, show, pay_now=True, **extra):
     hold = _hold(client, show, extra.pop("index", 0))
+    extra.setdefault("phone", "9812345678")
     response = client.post("/bookings", json={"hold_id": hold, "full_name": "Original Person",
                                             "email": show["email"], **extra})
     assert response.status_code == 202, response.text
-    assert response.json()["status"] == "PENDING"
-    return response.json()["booking_ref"], hold
+    assert response.json()["status"] == "PENDING" and response.json()["payment_expires_at"]
+    ref = response.json()["booking_ref"]
+    if pay_now:
+        pay(client, None, ref)
+    return ref, hold
 
 
 def test_postgres_concurrent_holds_and_lifecycle(show):
@@ -97,8 +102,9 @@ def test_local_flow_confirm_sms_chat_cancel(client, show, database_url, tmp_path
     monkeypatch.setattr(settings, "sms_demo_numbers", "9800000001")
     ref, hold = _book(client, show, sms_consent=True, phone="9800000001")
     data = client.get(f"/bookings/{ref}").json()
-    assert data["status"] == "CONFIRMED"
-    assert data["email"] == show["email"] and data["phone"] == "9800000001"
+    assert data["status"] == "CONFIRMED" and data["payment_ref"].startswith("pay_" + ref)
+    # A guest lookup by reference never reveals the contact details.
+    assert data["email"] is None and data["phone"] is None and data["is_owner"] is False
     assert data["email_masked"] == "c***@example.com"
     assert data["phone_masked"] == "+91 ******0001"
     assert data["movie_language"] and data["duration_minutes"] > 0
@@ -120,7 +126,11 @@ def test_local_flow_confirm_sms_chat_cancel(client, show, database_url, tmp_path
     assert cancelled["status"] == "CANCELLED"
     assert cancelled["cancel_deadline"] is None and cancelled["cancellable"] is False
     assert cancelled["cancelled_at"].endswith("+05:30")
-    assert cancelled["refund_ref"].startswith("SIMREF-")
+    # The full amount goes back through Razorpay, once, under the booking's refund reference.
+    assert cancelled["refund_ref"].startswith("RF" + ref) and cancelled["refund_status"] == "INITIATED"
+    refund = FakeRazorpay.current.refunds
+    assert len(refund) == 1 and refund[0]["receipt"] == cancelled["refund_ref"]
+    assert refund[0]["amount"] == round(float(data["total_amount"]) * 100)
     assert len(list(tmp_path.glob("*.eml"))) == 2
     seat = next(s for s in client.get(f"/shows/{show['id']}/seats").json()["seats"] if s["id"] == show["seats"][0])
     assert seat["status"] == "AVAILABLE"
@@ -197,8 +207,19 @@ def test_cancellation_unknown_wrong_email_cutoff_and_email_failure(client, show,
 def test_exact_default_cutoff_message(client, show, database_url):
     ref, _ = _book(client, show)
     with psycopg.connect(database_url, autocommit=True) as conn:
-        conn.execute("UPDATE shows SET start_time = now() + interval '1 hour' WHERE id = %s", (show["id"],))
-    response = client.post(f"/bookings/{ref}/cancel", json={"email": show["email"]})
+        # The real screen is busy in the next hours (no overlapping shows), so move the show to an empty screen.
+        screen = conn.execute("""INSERT INTO screens (cinema_id, name, total_rows, seats_per_row)
+                                 SELECT sc.cinema_id, 'Cutoff test ' || %s, 1, 1 FROM shows s JOIN screens sc ON sc.id = s.screen_id
+                                 WHERE s.id = %s RETURNING id""", (ref, show["id"])).fetchone()[0]
+        conn.execute("UPDATE shows SET screen_id = %s, start_time = now() + interval '1 hour' WHERE id = %s", (screen, show["id"]))
+    try:
+        response = client.post(f"/bookings/{ref}/cancel", json={"email": show["email"]})
+    finally:
+        with psycopg.connect(database_url, autocommit=True) as conn:
+            conn.execute("DELETE FROM seat_holds WHERE show_id = %s", (show["id"],))
+            conn.execute("DELETE FROM bookings WHERE show_id = %s", (show["id"],))
+            conn.execute("DELETE FROM shows WHERE id = %s", (show["id"],))
+            conn.execute("DELETE FROM screens WHERE id = %s", (screen,))
     assert response.status_code == 409
     assert response.json() == {"detail": "Bookings can only be cancelled up to 2 hours before the show"}
 
@@ -215,38 +236,35 @@ def test_customer_snapshot_and_reference_retry(client, show, monkeypatch, databa
     ref, _ = _book(client, show, phone="9800000001")
     references = iter([ref, "BK" + secrets.token_hex(3).upper()])
     monkeypatch.setattr(bookings, "_new_booking_ref", lambda: next(references))
-    captured = []
-    original = queue.send_booking_message
-
-    def send(message):
-        assert postgres.get_hold(message["hold_id"])["booking_ref"] == message["booking_ref"]
-        captured.append(message["booking_ref"])
-        original(message)
-
-    monkeypatch.setattr(queue, "send_booking_message", send)
-    second, _ = _book(client, show, index=1, full_name="Different Person", phone="9800000002")
-    assert captured == [second] and second != ref
+    second, hold = _book(client, show, index=1, pay_now=False, full_name="Different Person", phone="9800000002")
+    assert postgres.get_hold(hold)["booking_ref"] == second and second != ref
+    pay(client, None, second)
+    assert postgres.get_hold(hold) is None
     assert client.get(f"/bookings/{ref}").json()["full_name"] == "Original Person"
     assert client.get(f"/bookings/{second}").json()["full_name"] == "Different Person"
     with psycopg.connect(database_url) as conn:
-        assert conn.execute("SELECT full_name, phone FROM customers WHERE email = %s", (show["email"],)).fetchone() == ("Original Person", "9800000001")
+        assert conn.execute("SELECT full_name, phone FROM customers WHERE email = %s", (show["email"],)).fetchone() == ("Original Person", "+919800000001")
 
 
 def test_reference_retry_exhaustion_releases_claim(client, show, monkeypatch):
     ref, _ = _book(client, show)
     monkeypatch.setattr(bookings, "_new_booking_ref", lambda: ref)
     hold = _hold(client, show, 1)
-    response = client.post("/bookings", json={"hold_id": hold, "full_name": "Test Person", "email": show["email"]})
+    response = client.post("/bookings", json={"hold_id": hold, "full_name": "Test Person", "email": show["email"],
+                                              "phone": "9812345678"})
     assert response.status_code == 503 and response.json() == {"detail": "Could not create booking"}
     assert postgres.get_hold(hold)["booking_ref"] is None
 
 
-def test_missing_phone_mask_and_new_booking_sweeps_old_pending(client, show, database_url, monkeypatch):
-    monkeypatch.setattr(queue.local_worker(), "_process_record", lambda *args, **kwargs: 1 / 0)
-    ref, _ = _book(client, show)
-    assert client.get(f"/bookings/{ref}").json()["phone_masked"] is None
+def test_phone_is_required_and_new_booking_sweeps_old_pending(client, show, database_url):
+    hold = _hold(client, show, 2)
+    response = client.post("/bookings", json={"hold_id": hold, "full_name": "No Phone", "email": show["email"]})
+    assert response.status_code == 422 and response.json() == {"detail": "Enter your mobile number"}
+    ref, _ = _book(client, show, pay_now=False)
+    pending = client.get(f"/bookings/{ref}").json()
+    assert pending["status"] == "PENDING" and 0 < pending["payment_seconds_remaining"] <= 15 * 60
     with psycopg.connect(database_url, autocommit=True) as conn:
-        conn.execute("UPDATE bookings SET created_at = now() - interval '11 minutes' WHERE booking_ref = %s", (ref,))
+        conn.execute("UPDATE bookings SET payment_expires_at = now() - interval '1 second' WHERE booking_ref = %s", (ref,))
     _book(client, show, index=1)
     assert client.get(f"/bookings/{ref}").json()["status"] == "FAILED"
 
@@ -269,13 +287,12 @@ def test_startup_sweeps(monkeypatch):
     asyncio.run(start())
 
 
-def test_inline_failure_stays_pending_then_sweeper_frees_seats(client, show, monkeypatch, database_url):
+def test_unpaid_booking_expires_and_frees_seats(client, show, database_url):
     worker = queue.local_worker()
-    monkeypatch.setattr(worker, "_process_record", lambda *args, **kwargs: 1 / 0)
-    ref, _ = _book(client, show)
+    ref, _ = _book(client, show, pay_now=False)
     assert client.get(f"/bookings/{ref}").json()["status"] == "PENDING"
     with psycopg.connect(database_url, autocommit=True, row_factory=dict_row) as conn:
-        conn.execute("UPDATE bookings SET created_at = now() - interval '11 minutes' WHERE booking_ref = %s", (ref,))
+        conn.execute("UPDATE bookings SET payment_expires_at = now() - interval '1 second' WHERE booking_ref = %s", (ref,))
         worker.sweep_stale_pending(conn)
         assert conn.execute("SELECT status FROM bookings WHERE booking_ref = %s", (ref,)).fetchone()["status"] == "FAILED"
         assert not conn.execute("SELECT 1 FROM booking_seats WHERE show_id = %s", (show["id"],)).fetchone()

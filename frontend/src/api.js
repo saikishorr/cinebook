@@ -62,7 +62,7 @@ export const getMovie = movieId => request(`/movies/${encodeURIComponent(movieId
 export const getMovieShows = (movieId, params) => request(`/movies/${encodeURIComponent(movieId)}/shows${query(params)}`)
 export const getMovieShowDates = movieId => request(`/movies/${encodeURIComponent(movieId)}/show-dates`)
 
-// Real Pune cinemas (names and locations); their showtimes are CineBook demo data.
+// Pune cinemas and their programmes
 export const getCinemas = params => request(`/cinemas${query(params)}`)
 export const getCinemaAreas = () => request('/cinemas/areas')
 export const getCinema = cinemaId => request(`/cinemas/${encodeURIComponent(cinemaId)}`)
@@ -72,13 +72,23 @@ export const getSeats = showId => request(`/shows/${encodeURIComponent(showId)}/
 export const createHold = (showId, seatIds) => request(`/shows/${encodeURIComponent(showId)}/holds`, { method: 'POST', body: JSON.stringify({ seat_ids: seatIds }) })
 export const getHold = holdId => request(`/holds/${encodeURIComponent(holdId)}`)
 export const cancelHold = holdId => request(`/holds/${encodeURIComponent(holdId)}`, { method: 'DELETE' })
-export const createBooking = (holdId, { fullName, email, phone, smsConsent = false }) => request('/bookings', {
+// foodItems: [{ menu_item_id, quantity }] from the show's theatre menu; empty for tickets only.
+export const createBooking = (holdId, { fullName, email, phone, smsConsent = false, foodItems = [] }) => request('/bookings', {
   method: 'POST',
-  body: JSON.stringify({ hold_id: holdId, full_name: fullName, email, phone, sms_consent: smsConsent }),
+  body: JSON.stringify({ hold_id: holdId, full_name: fullName, email, phone, sms_consent: smsConsent, food_items: foodItems }),
 })
+export const getShowMenu = showId => request(`/shows/${encodeURIComponent(showId)}/menu`)
+export const getCinemaCities = () => request('/cinemas/cities')
 export const getBooking = bookingRef => request(`/bookings/${encodeURIComponent(bookingRef)}`)
+// Starts an Razorpay payment for a PENDING booking; the browser then goes to payment_url.
+export const startPayment = bookingRef => request(`/bookings/${encodeURIComponent(bookingRef)}/payment`, { method: 'POST' })
+// The built-in test payment page (admin console payment mode "test payments").
+export const getTestPayment = (txnid, token) => request(`/payments/test/${encodeURIComponent(txnid)}${query({ token })}`)
+export const completeTestPayment = (txnid, token, outcome) => request(`/payments/test/${encodeURIComponent(txnid)}/complete`, {
+  method: 'POST', body: JSON.stringify({ token, outcome }),
+})
 
-// Phase 2: chat links and the Demo Phone inbox
+// Chat links and the SMS inbox
 export const getChatLink = code => request(`/chat-links/${encodeURIComponent(code)}`)
 export const getDemoInbox = (phone, accessCode) => request('/demo-phone/inbox', {
   method: 'POST',
@@ -172,9 +182,20 @@ export const adminCustomers = params => adminRequest(`/customers${qs(params)}`)
 export const adminSetBlocked = (id, isBlocked, reason) => adminRequest(`/customers/${id}`, { method: 'PATCH', body: JSON.stringify({ is_blocked: isBlocked, reason }) })
 export const adminCinemas = () => adminRequest('/cinemas')
 export const adminSetCinemaActive = (id, isActive) => adminRequest(`/cinemas/${id}`, { method: 'PATCH', body: JSON.stringify({ is_active: isActive }) })
+export const adminCreateCinema = theatre => adminRequest('/cinemas', { method: 'POST', body: JSON.stringify(theatre) })
+export const adminUpdateCinema = (id, changes) => adminRequest(`/cinemas/${id}`, { method: 'PATCH', body: JSON.stringify(changes) })
+export const adminScreens = cinemaId => adminRequest(`/cinemas/${cinemaId}/screens`)
+export const adminCreateScreen = (cinemaId, screen) => adminRequest(`/cinemas/${cinemaId}/screens`, { method: 'POST', body: JSON.stringify(screen) })
+export const adminSchedulableFilms = () => adminRequest('/schedule/films')
+export const adminCreateShow = show => adminRequest('/shows', { method: 'POST', body: JSON.stringify(show) })
+export const adminMenu = cinemaId => adminRequest(`/cinemas/${cinemaId}/menu`)
+export const adminAddMenuItem = (cinemaId, item) => adminRequest(`/cinemas/${cinemaId}/menu`, { method: 'POST', body: JSON.stringify(item) })
+export const adminUpdateMenuItem = (id, changes) => adminRequest(`/menu-items/${id}`, { method: 'PATCH', body: JSON.stringify(changes) })
 export const adminShows = (cinemaId, date) => adminRequest(`/shows${qs({ cinema_id: cinemaId, date })}`)
 export const adminCancelShow = (id, reason) => adminRequest(`/shows/${id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) })
 export const adminStaff = () => adminRequest('/staff')
 export const adminCreateStaff = staff => adminRequest('/staff', { method: 'POST', body: JSON.stringify(staff) })
 export const adminUpdateStaff = (id, changes) => adminRequest(`/staff/${id}`, { method: 'PATCH', body: JSON.stringify(changes) })
 export const adminAudit = params => adminRequest(`/audit${qs(params)}`)
+export const adminPaymentSettings = () => adminRequest('/settings/payments')
+export const adminSetPaymentMode = mode => adminRequest('/settings/payments', { method: 'PUT', body: JSON.stringify({ mode }) })

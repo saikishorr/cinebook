@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { getCinemas } from '../api'
+import { getCinemaCities, getCinemas } from '../api'
 import EmptyState from '../components/EmptyState'
 import ErrorState from '../components/ErrorState'
 import LoadingState from '../components/LoadingState'
@@ -8,39 +8,60 @@ import Shell from '../components/Shell'
 import { mapLink } from '../utils/format'
 import { useDocumentTitle } from '../utils/hooks'
 
-// Real Pune cinemas: names and locations are real; showtimes on CineBook are a demo.
+const CITY_KEY = 'cinebook_city'
+
+// Step 1 of booking: choose a city, then a theatre in it (searchable by name and area).
 export default function Cinemas() {
   const [cinemas, setCinemas] = useState([])
+  const [cities, setCities] = useState([])
+  const [city, setCity] = useState(() => localStorage.getItem(CITY_KEY) || '')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const [chain, setChain] = useState('')
-  useDocumentTitle('Cinemas in Pune')
+  useDocumentTitle(city ? `Cinemas in ${city}` : 'Cinemas')
 
   const load = useCallback(() => {
     let active = true
-    getCinemas()
-      .then(data => { if (active) setCinemas(data) })
+    Promise.all([getCinemas(), getCinemaCities()])
+      .then(([data, cityRows]) => {
+        if (!active) return
+        setCinemas(data)
+        setCities(cityRows)
+        // Keep the remembered city if it still has theatres, else start with the biggest city.
+        setCity(current => (cityRows.some(row => row.city === current) ? current : cityRows[0]?.city || ''))
+      })
       .catch(requestError => { if (active) setError(requestError.message) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [])
 
   useEffect(() => load(), [load])
+  useEffect(() => { if (city) localStorage.setItem(CITY_KEY, city) }, [city])
 
-  const chains = useMemo(() => [...new Set(cinemas.map(cinema => cinema.chain))].sort(), [cinemas])
+  const inCity = useMemo(() => cinemas.filter(cinema => !city || cinema.city === city), [cinemas, city])
+  const chains = useMemo(() => [...new Set(inCity.map(cinema => cinema.chain))].sort(), [inCity])
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    return cinemas.filter(cinema => (!chain || cinema.chain === chain) &&
+    return inCity.filter(cinema => (!chain || cinema.chain === chain) &&
       (!needle || `${cinema.name} ${cinema.area} ${cinema.address || ''}`.toLowerCase().includes(needle)))
-  }, [cinemas, query, chain])
+  }, [inCity, query, chain])
 
   return (
     <Shell>
       <div className="section-heading">
-        <div><span className="eyebrow">PUNE</span><h1 className="page-title">Cinemas<span className="accent">.</span></h1></div>
-        <span className="muted">{visible.length} of {cinemas.length} cinemas</span>
+        <div><span className="eyebrow">{(city || 'All cities').toUpperCase()}</span><h1 className="page-title">Cinemas<span className="accent">.</span></h1></div>
+        <span className="muted">{visible.length} of {inCity.length} cinemas</span>
       </div>
+      {cities.length > 0 && (
+        <div className="chip-row city-picker" role="group" aria-label="Choose your city">
+          <span className="muted">City</span>
+          {cities.map(row => (
+            <button type="button" key={row.city} className={`chip ${city === row.city ? 'active' : ''}`} aria-pressed={city === row.city}
+                    onClick={() => { setCity(row.city); setChain('') }}>{row.city} <small>({row.cinemas_count})</small></button>
+          ))}
+        </div>
+      )}
       {!loading && !error && cinemas.length > 0 && (
         <div className="movie-toolbar">
           <label className="search-field">

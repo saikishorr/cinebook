@@ -103,17 +103,48 @@ class HoldResponse(BaseModel):
 class HoldStatus(HoldResponse):
     status: Literal["ACTIVE", "EXPIRED"]
 
+MenuCategory = Literal["POPCORN", "BEVERAGE", "SNACK", "COMBO", "DESSERT"]
+
+
+class MenuItem(BaseModel):
+    """One item on a theatre's food & beverage menu."""
+    id: int
+    cinema_id: int
+    name: str
+    category: MenuCategory
+    price: Decimal
+    is_available: bool
+    description: str | None = None
+
+
+class FoodOrderLine(BaseModel):
+    menu_item_id: int
+    quantity: int = Field(ge=1, le=20)
+
+
+class BookingFoodItem(BaseModel):
+    """Food ordered with a booking, at the price paid when it was booked."""
+    menu_item_id: int
+    name: str
+    quantity: int
+    unit_price: Decimal
+    line_total: Decimal
+
+
 class CreateBookingRequest(BaseModel):
     hold_id: str
+    # Optional food & beverages from the show's theatre; an empty list books tickets only.
+    food_items: list[FoodOrderLine] = Field(default_factory=list, max_length=20)
     full_name: str = Field(min_length=2, max_length=100)
     email: str = Field(pattern=r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
-    phone: str | None = Field(default=None, max_length=20)
-    # Phase 2: the customer ticked "Send me an SMS with my booking and a chat link".
+    phone: str | None = Field(default=None, max_length=20)     # required; the payment gateway needs it
+    # The customer ticked "Send me an SMS with my booking and a chat link".
     sms_consent: bool = False
 
 class BookingAccepted(BaseModel):
     booking_ref: str
     status: Literal["PENDING", "CONFIRMED", "FAILED", "CANCELLED"]
+    payment_expires_at: datetime | None = None     # pay before this time, or the seats are released
 
 class BookingSeat(BaseModel):
     row_label: str
@@ -138,16 +169,28 @@ class BookingDetails(BaseModel):
     cancel_deadline: datetime | None
     cancelled_at: datetime | None
     refund_ref: str | None
+    refund_status: Literal["PENDING", "INITIATED", "FAILED", "NOT_REQUIRED"] | None = None
     booking_ref: str
     status: Literal["PENDING", "CONFIRMED", "FAILED", "CANCELLED"]
     full_name: str
-    email: str
+    # Full contact details only for the account that owns the booking (and staff); masked otherwise.
+    email: str | None
     phone: str | None
+    is_owner: bool = False
+    # While PENDING: the payment deadline and the latest payment attempt's status.
+    payment_status: Literal["INITIATED", "SUCCESS", "FAILED"] | None = None
+    payment_expires_at: datetime | None = None
+    payment_seconds_remaining: int | None = None
+    payments_enabled: bool = True
+    payment_mode: Literal["RAZORPAY", "LOCAL_TEST"] | None = None
     movie_title: str
     screen_name: str
     start_time: datetime
     seats: list[BookingSeat]
-    total_amount: Decimal
+    food_items: list[BookingFoodItem] = Field(default_factory=list)
+    ticket_amount: Decimal = Decimal("0")
+    food_amount: Decimal = Decimal("0")
+    total_amount: Decimal                   # grand total: tickets + food
     payment_ref: str | None
     created_at: datetime
     confirmed_at: datetime | None
@@ -177,7 +220,13 @@ class DemoInboxRequest(BaseModel):
     access_code: str = Field(min_length=1, max_length=64)
 
 
+class CityCount(BaseModel):
+    city: str
+    cinemas_count: int
+
+
 class Cinema(BaseModel):
+    city: str = "Pune"
     location_precision: Literal["building", "area"] | None
     id: int
     name: str

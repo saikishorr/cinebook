@@ -8,6 +8,7 @@ import CinemasAdmin from './admin/CinemasAdmin'
 import Customers from './admin/Customers'
 import Dashboard from './admin/Dashboard'
 import Films from './admin/Films'
+import Payments from './admin/Payments'
 import Staff from './admin/Staff'
 
 // Each section and the permission it needs (the server enforces the same rules).
@@ -19,6 +20,7 @@ const SECTIONS = [
   { path: 'customers', label: 'Customers', icon: '👥', permission: 'customers.view', element: Customers },
   { path: 'staff', label: 'Staff & roles', icon: '🛡', permission: 'staff.manage', element: Staff },
   { path: 'audit', label: 'Audit log', icon: '🧾', permission: 'audit.view', element: Audit },
+  { path: 'payments', label: 'Payments', icon: '💳', permission: 'settings.manage', element: Payments },
 ]
 
 export default function Admin() {
@@ -111,7 +113,7 @@ function Console({ session, onSignOut }) {
       <div className="admin-main">
         <header className="admin-topbar">
           <button type="button" className="admin-menu-button" aria-label="Open menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(value => !value)}>☰</button>
-          <span className="muted">Demo environment · payments and refunds are simulated</span>
+          <span className="muted">CineBook admin console</span>
         </header>
         <main className="admin-content">
           <Routes>

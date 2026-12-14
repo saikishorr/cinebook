@@ -1,3 +1,7 @@
+DROP TABLE IF EXISTS booking_items CASCADE;
+DROP TABLE IF EXISTS menu_items CASCADE;
+DROP TABLE IF EXISTS app_settings CASCADE;
+DROP TABLE IF EXISTS payments CASCADE;
 DROP TABLE IF EXISTS admin_audit_log CASCADE;
 DROP TABLE IF EXISTS user_sessions CASCADE;
 DROP TABLE IF EXISTS users CASCADE;
@@ -347,4 +351,203 @@ CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_log (created_a
 -- 4. Why a show or booking was cancelled by staff.
 ALTER TABLE shows ADD COLUMN IF NOT EXISTS cancelled_reason TEXT;
 ALTER TABLE bookings ADD COLUMN IF NOT EXISTS cancelled_by TEXT;   -- 'CUSTOMER' or 'ADMIN:<username>'
+
+
+-- ---------------------------------------------------------------- Online payments, refunds, hold ownership
+-- (identical to migrations/014_payments.sql)
+
+-- 1. A booking waits for payment until payment_expires_at; its seats stay reserved until then.
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_expires_at TIMESTAMPTZ;
+-- The seats and prices that were sold, kept so a late payment can restore them after expiry.
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS seat_snapshot JSONB;
+-- NULL = nothing to refund, PENDING = refund queued, INITIATED = accepted by the gateway, FAILED = needs staff.
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS refund_status TEXT;
+ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_refund_status_check;
+ALTER TABLE bookings ADD CONSTRAINT bookings_refund_status_check
+    CHECK (refund_status IS NULL OR refund_status IN ('PENDING', 'INITIATED', 'FAILED', 'NOT_REQUIRED'));
+CREATE INDEX IF NOT EXISTS idx_bookings_pending ON bookings (payment_expires_at) WHERE status = 'PENDING';
+
+-- 2. Every attempt to pay for a booking. txnid is the merchant transaction id sent to the gateway.
+CREATE TABLE IF NOT EXISTS payments (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    booking_id BIGINT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL DEFAULT 'EASEBUZZ' CHECK (provider IN ('EASEBUZZ')),
+    txnid TEXT NOT NULL UNIQUE CHECK (txnid ~ '^[A-Za-z0-9-]{1,40}$'),
+    amount NUMERIC(10,2) NOT NULL CHECK (amount > 0),
+    status TEXT NOT NULL DEFAULT 'INITIATED' CHECK (status IN ('INITIATED', 'SUCCESS', 'FAILED')),
+    gateway_id TEXT,                      -- Easebuzz "easepayid", needed for refunds
+    gateway_status TEXT,                  -- raw status text from the gateway (success, failure, userCancelled, ...)
+    payment_mode TEXT,
+    error_message TEXT,
+    checked_at TIMESTAMPTZ,               -- last status check with the gateway (for unfinished payments)
+    -- Refund of this payment: queued when the booking is cancelled, or when the payment cannot be used
+    -- (a second payment for the same booking, a booking that expired or was cancelled meanwhile).
+    refund_status TEXT CHECK (refund_status IS NULL OR refund_status IN ('PENDING', 'INITIATED', 'FAILED')),
+    refund_id TEXT UNIQUE,                -- merchant_refund_id: stable, so a retried refund is never paid twice
+    refund_attempts INTEGER NOT NULL DEFAULT 0,
+    refund_error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_payments_booking ON payments (booking_id);
+CREATE INDEX IF NOT EXISTS idx_payments_refund ON payments (refund_status) WHERE refund_status IN ('PENDING', 'FAILED');
+-- At most one payment pays for a booking; any other successful payment is refunded.
+CREATE UNIQUE INDEX IF NOT EXISTS payments_one_success_per_booking
+    ON payments (booking_id) WHERE status = 'SUCCESS' AND refund_status IS NULL;
+
+-- 3. A seat hold belongs to the customer who made it.
+ALTER TABLE seat_holds ADD COLUMN IF NOT EXISTS user_id BIGINT REFERENCES users(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS idx_seat_holds_user ON seat_holds (user_id) WHERE user_id IS NOT NULL;
+
+
+-- ---------------------------------------------------------------- Payment mode setting, test payment page
+-- (identical to migrations/015_payment_mode.sql)
+
+-- 1. Key/value site settings (payment_mode: EASEBUZZ or LOCAL_TEST).
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_by TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 2. Payments can also go through CineBook's own test payment page (no money moves).
+ALTER TABLE payments DROP CONSTRAINT IF EXISTS payments_provider_check;
+ALTER TABLE payments ADD CONSTRAINT payments_provider_check CHECK (provider IN ('EASEBUZZ', 'LOCAL_TEST'));
+-- Secret for the test payment page, so only the customer who started a payment can complete it.
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS access_token TEXT;
+
+
+-- ---------------------------------------------------------------- Theatres & screens, food & beverages
+-- (identical to migrations/016_theatres_food.sql)
+
+-- Multiple theatres & screens, and food & beverages booked with tickets.
+--
+-- Theatres: CineBook stores theatres in the "cinemas" table (009 created it and moved every existing
+-- screen into the default theatre "CineBook Demo Cinema", so no data is lost). screens.cinema_id is the
+-- theatre_id, seats.screen_id links every seat to its screen, and a show is one movie on one screen.
+-- The "theatres" view below gives the same rows under the exercise's names.
+
+-- ---------------------------------------------------------------- theatres
+UPDATE cinemas SET city = 'Pune' WHERE city = 'pune';     -- one imported row used lower case
+CREATE OR REPLACE VIEW theatres AS
+    SELECT id, name, city, address, area, chain, is_active, created_at FROM cinemas;
+
+-- ---------------------------------------------------------------- shows
+-- Who created a show: the weekly programme generator (AUTO) or a manager in the admin console (ADMIN).
+-- The generator never deletes or moves ADMIN shows.
+ALTER TABLE shows ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'AUTO';
+ALTER TABLE shows DROP CONSTRAINT IF EXISTS shows_source_check;
+ALTER TABLE shows ADD CONSTRAINT shows_source_check CHECK (source IN ('AUTO', 'ADMIN'));
+
+-- Two scheduled shows on one screen must not overlap: a show occupies the screen for the film's
+-- running time plus a cleaning gap. (Two shows at exactly the same start are already stopped by
+-- UNIQUE (screen_id, start_time); the generator relies on that with ON CONFLICT DO NOTHING.)
+CREATE OR REPLACE FUNCTION cinebook_cleaning_gap() RETURNS interval
+    LANGUAGE sql IMMUTABLE AS $$ SELECT interval '20 minutes' $$;
+
+CREATE OR REPLACE FUNCTION shows_prevent_overlap() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    new_end TIMESTAMPTZ;
+    clash RECORD;
+BEGIN
+    IF NEW.status <> 'SCHEDULED' THEN
+        RETURN NEW;
+    END IF;
+    IF TG_OP = 'UPDATE' AND OLD.status = 'SCHEDULED' AND NEW.screen_id = OLD.screen_id
+       AND NEW.start_time = OLD.start_time AND NEW.movie_id = OLD.movie_id THEN
+        RETURN NEW;                      -- price or other changes do not move the show
+    END IF;
+    -- One writer per screen at a time, so two concurrent inserts cannot both pass the check.
+    PERFORM pg_advisory_xact_lock(hashtext('cinebook.screen'), NEW.screen_id::int);
+    SELECT NEW.start_time + make_interval(mins => m.duration_minutes) + cinebook_cleaning_gap()
+      INTO new_end FROM movies m WHERE m.id = NEW.movie_id;
+    SELECT s.id, s.start_time, m.title INTO clash
+      FROM shows s JOIN movies m ON m.id = s.movie_id
+     WHERE s.screen_id = NEW.screen_id AND s.status = 'SCHEDULED' AND s.id <> NEW.id
+       AND s.start_time <> NEW.start_time
+       AND s.start_time < new_end
+       AND NEW.start_time < s.start_time + make_interval(mins => m.duration_minutes) + cinebook_cleaning_gap()
+     ORDER BY s.start_time LIMIT 1;
+    IF FOUND THEN
+        RAISE EXCEPTION 'This screen is busy: it overlaps "%" at % (show %)', clash.title, clash.start_time, clash.id
+            USING ERRCODE = 'exclusion_violation', CONSTRAINT = 'shows_no_overlap';
+    END IF;
+    RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS shows_no_overlap ON shows;
+CREATE TRIGGER shows_no_overlap BEFORE INSERT OR UPDATE ON shows
+    FOR EACH ROW EXECUTE FUNCTION shows_prevent_overlap();
+
+-- ---------------------------------------------------------------- food & beverages
+CREATE TABLE IF NOT EXISTS menu_items (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    cinema_id BIGINT NOT NULL REFERENCES cinemas(id),          -- the theatre whose menu this is
+    name TEXT NOT NULL CHECK (length(btrim(name)) BETWEEN 1 AND 80),
+    category TEXT NOT NULL CHECK (category IN ('POPCORN', 'BEVERAGE', 'SNACK', 'COMBO', 'DESSERT')),
+    price NUMERIC(10,2) NOT NULL CHECK (price > 0),
+    is_available BOOLEAN NOT NULL DEFAULT TRUE,                -- FALSE = out of stock
+    description TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS menu_items_cinema_name_key ON menu_items (cinema_id, lower(name));
+
+-- Food ordered with a booking. Name and price are copied at booking time, so later menu
+-- changes never alter an old booking.
+CREATE TABLE IF NOT EXISTS booking_items (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    booking_id BIGINT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+    menu_item_id BIGINT NOT NULL REFERENCES menu_items(id),
+    item_name TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 20),
+    unit_price NUMERIC(10,2) NOT NULL CHECK (unit_price >= 0),
+    UNIQUE (booking_id, menu_item_id)
+);
+CREATE INDEX IF NOT EXISTS idx_booking_items_menu_item ON booking_items (menu_item_id);
+
+-- bookings.total_amount is the grand total (tickets + food); food_amount is the food part.
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS food_amount NUMERIC(10,2) NOT NULL DEFAULT 0;
+ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_food_amount_check;
+ALTER TABLE bookings ADD CONSTRAINT bookings_food_amount_check CHECK (food_amount >= 0 AND food_amount <= total_amount);
+
+-- Only an in-stock item from the booked show's own theatre can be ordered, whichever code inserts it.
+CREATE OR REPLACE FUNCTION booking_items_check_menu() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    item RECORD;
+    theatre BIGINT;
+BEGIN
+    SELECT cinema_id, is_available INTO item FROM menu_items WHERE id = NEW.menu_item_id FOR SHARE;
+    SELECT sc.cinema_id INTO theatre FROM bookings b JOIN shows s ON s.id = b.show_id
+      JOIN screens sc ON sc.id = s.screen_id WHERE b.id = NEW.booking_id;
+    IF item.cinema_id IS DISTINCT FROM theatre THEN
+        RAISE EXCEPTION 'Menu item % is not on this theatre''s menu', NEW.menu_item_id
+            USING ERRCODE = 'check_violation', CONSTRAINT = 'booking_items_same_theatre';
+    END IF;
+    IF NOT item.is_available THEN
+        RAISE EXCEPTION 'Menu item % is out of stock', NEW.menu_item_id
+            USING ERRCODE = 'check_violation', CONSTRAINT = 'booking_items_in_stock';
+    END IF;
+    RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS booking_items_menu_check ON booking_items;
+CREATE TRIGGER booking_items_menu_check BEFORE INSERT ON booking_items
+    FOR EACH ROW EXECUTE FUNCTION booking_items_check_menu();
+
+
+-- ---------------------------------------------------------------- Razorpay payments
+-- (identical to migrations/017_razorpay.sql)
+
+-- Payments move from Easebuzz to Razorpay. Old Easebuzz rows stay readable as history.
+
+ALTER TABLE payments DROP CONSTRAINT IF EXISTS payments_provider_check;
+ALTER TABLE payments ADD CONSTRAINT payments_provider_check
+    CHECK (provider IN ('RAZORPAY', 'LOCAL_TEST', 'EASEBUZZ'));
+ALTER TABLE payments ALTER COLUMN provider SET DEFAULT 'RAZORPAY';
+-- The Razorpay payment link (plink_...) created for this attempt; its status is read back from Razorpay.
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS gateway_order_id TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS payments_gateway_order_id ON payments (gateway_order_id) WHERE gateway_order_id IS NOT NULL;
+-- A saved choice of Easebuzz now means Razorpay.
+UPDATE app_settings SET value = 'RAZORPAY', updated_at = now() WHERE key = 'payment_mode' AND value = 'EASEBUZZ';
 

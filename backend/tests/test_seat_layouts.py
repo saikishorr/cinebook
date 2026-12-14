@@ -3,6 +3,7 @@ import json
 import shutil
 from email import policy
 from email.parser import BytesParser
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import psycopg
@@ -13,6 +14,7 @@ from app import email
 from app.seat_layouts import LAYOUT_ROOT, build_seats, load_layout, select_layout, validate_layout
 from tests.test_cinema_import import importer
 from tests.test_local_contract import show as show
+from tests.conftest import free_start, pay
 from tests.test_migrations import isolated_schema as isolated_schema
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -83,7 +85,8 @@ def test_curated_upsert_defaults_lounges_no_invented_formats_and_cleanup(isolate
     # A superseded venue loses only future shows with no booking or live hold.
     first = conn.execute("SELECT sc.id FROM screens sc JOIN cinemas c ON c.id=sc.cinema_id WHERE c.source_key=%s ORDER BY sc.id LIMIT 1", (cinemas[0]["key"],)).fetchone()[0]
     movie = conn.execute("INSERT INTO movies (title,language,certificate,duration_minutes) VALUES ('Test','Hindi','U',120) RETURNING id").fetchone()[0]
-    shows = [conn.execute("INSERT INTO shows (screen_id,movie_id,start_time,regular_price,premium_price) VALUES (%s,%s,now()+(%s * interval '1 day'),200,300) RETURNING id", (first,movie,offset)).fetchone()[0] for offset in (1,2,3)]
+    shows = [conn.execute("INSERT INTO shows (screen_id,movie_id,start_time,regular_price,premium_price) VALUES (%s,%s,%s,200,300) RETURNING id",
+                          (first,movie,free_start(conn,first,movie,datetime.now(timezone.utc)+timedelta(days=offset)))).fetchone()[0] for offset in (1,2,3)]
     customer = conn.execute("INSERT INTO customers (full_name,email) VALUES ('Test','keep@example.com') RETURNING id").fetchone()[0]
     conn.execute("INSERT INTO bookings (booking_ref,customer_id,show_id,total_amount) VALUES ('KEEP',%s,%s,200)", (customer,shows[0]))
     seat = conn.execute("SELECT id FROM seats WHERE screen_id=%s LIMIT 1", (first,)).fetchone()[0]
@@ -101,7 +104,8 @@ def test_relayout_skips_bookings_and_live_holds_uses_override(isolated_schema,tm
     screens = [r[0] for r in conn.execute("SELECT id FROM screens ORDER BY id")]
     before = {screen:conn.execute("SELECT id FROM seats WHERE screen_id=%s ORDER BY id", (screen,)).fetchall() for screen in screens}
     movie = conn.execute("INSERT INTO movies (title,language,certificate,duration_minutes) VALUES ('Test','Hindi','U',120) RETURNING id").fetchone()[0]
-    shows = [conn.execute("INSERT INTO shows (screen_id,movie_id,start_time,regular_price,premium_price) VALUES (%s,%s,now()+interval '1 day',200,300) RETURNING id", (screen,movie)).fetchone()[0] for screen in screens]
+    shows = [conn.execute("INSERT INTO shows (screen_id,movie_id,start_time,regular_price,premium_price) VALUES (%s,%s,%s,200,300) RETURNING id",
+                          (screen,movie,free_start(conn,screen,movie,datetime.now(timezone.utc)+timedelta(days=1)))).fetchone()[0] for screen in screens]
     customer = conn.execute("INSERT INTO customers (full_name,email) VALUES ('Booked','booked@example.com') RETURNING id").fetchone()[0]
     conn.execute("INSERT INTO bookings (booking_ref,customer_id,show_id,total_amount,status) VALUES ('OLD',%s,%s,200,'CANCELLED')", (customer,shows[0]))
     conn.execute("INSERT INTO seat_holds (hold_id,show_id,seat_ids,expires_at) VALUES ('live',%s,%s,now()+interval '5 minutes')", (shows[1],[before[screens[1]][0][0]]))
@@ -134,21 +138,23 @@ def test_recliner_local_flow_geometry_sections_prices_email_sms(client,show,data
     response = client.post('/bookings',json={'hold_id':held['hold_id'],'full_name':'Recliner Tester','email':show['email'],
                                            'phone':'9800000001','sms_consent':True})
     assert response.status_code == 202,response.text
+    pay(client,None,response.json()['booking_ref'])
     booking = client.get('/bookings/'+response.json()['booking_ref']).json()
     assert booking['status'] == 'CONFIRMED' and booking['total_amount'] == '630.00'
     assert booking['seats'][0]['seat_type'] == 'RECLINER' and booking['seats'][0]['price'] == '630.00'
     content = BytesParser(policy=policy.default).parsebytes(next(tmp_path.glob('*.eml')).read_bytes()).get_content()
-    assert 'Recliner' in content and '630.00' in content and 'DEMO TICKET' in content
+    assert 'Recliner' in content and '630.00' in content and 'DEMO' not in content
     with psycopg.connect(database_url,row_factory=dict_row) as conn:
         sms = conn.execute("SELECT body FROM sms_messages WHERE booking_id=(SELECT id FROM bookings WHERE booking_ref=%s)", (booking['booking_ref'],)).fetchone()['body']
-    assert 'Recliner' in sms and 'DEMO' in sms and len(sms) <= 160
+    assert 'Recliner' in sms and 'DEMO' not in sms and len(sms) <= 160
 
 
 def test_legacy_geometry_stays_null(client,database_url):
     with psycopg.connect(database_url,autocommit=True) as conn:
         screen = conn.execute("SELECT sc.id FROM screens sc JOIN cinemas ci ON ci.id=sc.cinema_id WHERE ci.source_key IS NULL AND sc.layout_name IS NULL ORDER BY sc.id LIMIT 1").fetchone()[0]
         movie = conn.execute("SELECT id FROM movies WHERE is_active LIMIT 1").fetchone()[0]
-        show_id = conn.execute("INSERT INTO shows (screen_id,movie_id,start_time,regular_price,premium_price) VALUES (%s,%s,now()+interval '10 days',200,300) RETURNING id", (screen,movie)).fetchone()[0]
+        show_id = conn.execute("INSERT INTO shows (screen_id,movie_id,start_time,regular_price,premium_price) VALUES (%s,%s,%s,200,300) RETURNING id",
+                               (screen,movie,free_start(conn,screen,movie,datetime.now(timezone.utc)+timedelta(days=10)))).fetchone()[0]
         try:
             data = client.get(f'/shows/{show_id}/seats').json()
             assert data['grid'] is None and data['layout_name'] is None

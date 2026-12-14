@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 logger = logging.getLogger(__name__)
 
 SMS_LIMIT = 160                      # one standard SMS
+LONG_SMS_LIMIT = 306                 # two-part SMS, used only when food was ordered
 _ALPHABET = string.ascii_letters + string.digits
 
 
@@ -55,9 +56,19 @@ def _show_time(start_time, app_timezone=None) -> str:
     return f"{when:%a} {when.day} {when:%b} {hour}:{when:%M} {when:%p}"      # Sun 12 Oct 7:30 PM
 
 
+def _rupees(amount) -> str:
+    text = f"{amount:.2f}"
+    return "Rs" + (text[:-3] if text.endswith(".00") else text)
+
+
 def build_sms_text(booking_ref: str, movie: str, start_time, screen: str, seats: list[str], link: str,
-                   cinema_name: str = "CineBook Demo Cinema", cinema_area: str = "Pune") -> str:
-    """Keep the link intact while shortening venue and movie text to one demo SMS."""
+                   cinema_name: str = "CineBook Cinema", cinema_area: str = "Pune",
+                   food: list[str] | None = None, total=None) -> str:
+    """Keep the link intact while shortening venue and movie text to one SMS (two when food was ordered).
+
+    food is ["2 x Popcorn", ...]; total is the grand total (tickets + food).
+    """
+    limit = LONG_SMS_LIMIT if food else SMS_LIMIT
     when = _show_time(start_time).split(" ", 1)[-1].replace(" AM", "AM").replace(" PM", "PM")
     seats = sorted(seats, key=lambda label: "Recliner" not in label)
     seat_text = ",".join(seats)
@@ -67,22 +78,31 @@ def build_sms_text(booking_ref: str, movie: str, start_time, screen: str, seats:
     area = cinema_area[:30]
     title = movie
 
+    food_text = ", ".join(food or [])
+    total_text = f"; Total {_rupees(total)}" if total is not None else ""
+
     def compose():
-        return f"CineBook DEMO {booking_ref}: {title}; {venue}, {area}; {when}; {screen}; Seats {seat_text}. Chat: {link}"
+        food_part = f"; Food {food_text}" if food_text else ""
+        return (f"CineBook {booking_ref}: {title}; {venue}, {area}; {when}; {screen}; Seats {seat_text}"
+                f"{food_part}{total_text}. Chat: {link}")
 
     def shorten(value, room):
         return value if len(value) <= room else value[:room - 3].rstrip() + "..."
 
     # Preserve the venue and area wherever possible; film titles lose detail first.
-    if len(compose()) > SMS_LIMIT:
-        title = shorten(movie, max(5, len(movie) - (len(compose()) - SMS_LIMIT)))
-    if len(compose()) > SMS_LIMIT:
-        venue = shorten(cinema_name, max(8, len(cinema_name) - (len(compose()) - SMS_LIMIT)))
-    if len(compose()) > SMS_LIMIT:
+    if len(compose()) > limit:
+        title = shorten(movie, max(5, len(movie) - (len(compose()) - limit)))
+    if len(compose()) > limit:
+        venue = shorten(cinema_name, max(8, len(cinema_name) - (len(compose()) - limit)))
+    if len(compose()) > limit:
         # Long configured URLs still keep their complete link; omit optional labels next.
         seat_text = seats[0] if seats else "-"
-    if len(compose()) > SMS_LIMIT:
-        raise ValueError("PUBLIC_SITE_URL is too long to fit a demo SMS with its booking and cinema")
+    if len(compose()) > limit and food:
+        food_text = f"{sum(int(label.split(' x ', 1)[0]) for label in food)} items"
+    if len(compose()) > limit:
+        total_text = ""
+    if len(compose()) > limit:
+        raise ValueError("PUBLIC_SITE_URL is too long to fit an SMS with its booking and cinema")
     return compose()
 
 
@@ -117,7 +137,9 @@ def write_demo_sms(connection, cursor, booking: dict, seat_names: list[str]) -> 
             code = _chat_link_code(cursor, booking["id"])
             text = build_sms_text(booking["booking_ref"], booking["movie_title"], booking["start_time"],
                                   booking["screen_name"], seat_names, f"{_site_url()}/c/{code}",
-                                  booking.get("cinema_name", "CineBook Demo Cinema"), booking.get("cinema_area", "Pune"))
+                                  booking.get("cinema_name", "CineBook Cinema"), booking.get("cinema_area", "Pune"),
+                                  food=[f"{item['quantity']} x {item['name']}" for item in booking.get("food_items") or []],
+                                  total=booking.get("total_amount"))
             cursor.execute("""INSERT INTO sms_messages (booking_id, kind, to_phone, body)
                               VALUES (%s, 'BOOKING_CONFIRMED', %s, %s)
                               ON CONFLICT (booking_id, kind) DO NOTHING""",

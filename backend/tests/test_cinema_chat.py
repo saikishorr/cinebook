@@ -19,7 +19,7 @@ def test_context_booking_cinema_three_dates_and_budget(catalogue, database_url):
             context = build_context(conn.cursor(), booking)
             assert "A Cinema " + c["tag"] in context
             assert "Area " + c["tag"] in context and "Address " + c["tag"] in context
-            assert "DEMO TICKET - not valid for entry" in context
+            assert "DEMO" not in context and "simulated" not in context
             assert "CINEMAS (names and areas only)" in context
             local_shows = context.split("SHOWTIMES at the booking's cinema:",1)[1].split("HELP AND INFO")[0]
             assert "2:00 PM" in local_shows and "11:00 AM" in local_shows
@@ -31,10 +31,10 @@ def test_context_booking_cinema_three_dates_and_budget(catalogue, database_url):
             conn.execute("DELETE FROM customers WHERE id = %s", (customer,))
 
 
-def test_facilities_are_unknown_demo_notice_and_read_only():
+def test_facilities_are_unknown_and_read_only():
     text = help_as_text()
-    assert "not affiliated" in text and "not valid for entry" in text and "simulated" in text
-    assert "vary by cinema" in text and "no customer contact" in text
+    assert "demo" not in text.lower() and "simulated" not in text
+    assert "vary by cinema" in text and "Razorpay" in text
     assert "cannot cancel" in text and "2 hours" in text
     assert "Never invent facilities" in INSTRUCTIONS
     assert "cannot cancel, change or refund" in INSTRUCTIONS

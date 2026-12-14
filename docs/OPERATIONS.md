@@ -1,8 +1,7 @@
 # CineBook - operations guide
 
-A training booking system with 20 curated real Pune cinema locations and simulated programmes,
-prices and editable seat maps. **DEMO TICKET - not valid for entry.** CineBook is not affiliated
-with the cinemas. Start with [START-HERE.md](../START-HERE.md) for workstation and local-mode setup.
+CineBook lists 20 curated Pune cinema locations with generated weekly programmes, prices and
+editable seat maps, and takes payment through Razorpay. Start with [START-HERE.md](../START-HERE.md) for workstation and local-mode setup.
 
 ## Update the backend
 
@@ -32,7 +31,7 @@ Push-Location backend
 ## Editable seats
 
 Templates are in `db/data/seat_layouts/`. They include Regular, Prime and Recliner seats, accessible
-Regular seats, and aligned aisles. These are training plans, not verified real auditorium maps.
+Regular seats, and aligned aisles. Edit a layout to match the real auditorium.
 Override an individual screen at `db/data/seat_layouts/screens/<source_key>/<screen name>.json`.
 The [layout format guide](../db/data/seat_layouts/screens/README.md) includes a complete example.
 
@@ -66,11 +65,14 @@ and reactivate films still in the file. To preserve the admin's weekly selection
 returned by `GET /admin/movies/export` as `db/data/pune_now_showing.json` before the next import.
 The film importer's Pune/India selection and matching rules are unchanged.
 
-## Weekly demo programmes
+## Weekly programmes, release dates and advance booking
 
 Programmes follow a Friday-to-Thursday booking week. Each cinema keeps its films and screen times
 through the week; the next week carries over its active films. The scheduler publishes today
-through today + 7, with only future slots today. Times, prices and tickets remain simulated.
+through today + 7, with only future slots today. A film is never scheduled before its `release_date`. Films releasing within `ADVANCE_BOOKING_DAYS`
+(default 30) get their opening week scheduled early, so customers can book in advance; the movies page
+lists them under Coming soon. If a release is postponed (a new TMDB date or an admin edit), the next
+scheduler run deletes unbooked shows before the new date and cancels and refunds booked ones.
 Admin activation adds a film at two or more cinemas for the remaining week; deactivation gives
 unprotected slots to its screen partner or the cinema's leading film. Bookings and live holds
 always keep their shows and block overlapping slots.

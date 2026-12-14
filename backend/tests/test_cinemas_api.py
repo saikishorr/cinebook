@@ -59,7 +59,7 @@ def test_cinema_endpoints_filters_order_and_404(client, catalogue):
     assert [r["id"] for r in filtered] == c["cinemas"][:2]
     cinema = client.get(f"/cinemas/{c['cinemas'][0]}").json()
     assert cinema == filtered[0]
-    assert set(cinema) == {"id", "name", "chain", "area", "address", "latitude", "longitude", "screens_count", "formats", "location_precision"}
+    assert set(cinema) == {"id", "name", "chain", "area", "city", "address", "latitude", "longitude", "screens_count", "formats", "location_precision"}
     assert cinema["screens_count"] == 2 and cinema["formats"] == ["2D", "IMAX"]
     assert isinstance(cinema["latitude"], float) and cinema["address"]
     areas = client.get("/cinemas/areas").json()
@@ -124,12 +124,12 @@ def test_real_cinema_booking_hold_chat_email_sms_demo(client, show, database_url
     for field in ("name", "area", "address"):
         assert booking["cinema_" + field] == cinema[field]
     message = BytesParser(policy=policy.default).parsebytes(next(tmp_path.glob("*.eml")).read_bytes()).get_content()
-    assert "DEMO TICKET - not valid for entry" in message
+    assert "Your tickets are confirmed" in message and "DEMO" not in message
     assert cinema["name"] in message and cinema["area"] in message
     with psycopg.connect(database_url) as conn:
         sms, code = conn.execute("""SELECT sm.body, cl.code FROM bookings b JOIN sms_messages sm ON sm.booking_id = b.id
                                    JOIN chat_links cl ON cl.booking_id = b.id WHERE b.booking_ref = %s""", (ref,)).fetchone()
-    assert "DEMO" in sms and len(sms) <= 160 and cinema["area"] in sms
+    assert sms.startswith("CineBook BK") and len(sms) <= 160 and cinema["area"] in sms
     assert cinema["name"][:8] in sms
     chat = client.get(f"/chat-links/{code}").json()
     assert chat["cinema_name"] == cinema["name"] and chat["cinema_address"] == cinema["address"]
@@ -151,6 +151,9 @@ def test_009_legacy_booking_survives(isolated_schema):
     conn.execute("INSERT INTO bookings (booking_ref,customer_id,show_id,status,total_amount) VALUES ('LEGACY',%s,%s,'CONFIRMED',200)", (customer,show))
     conn.execute((root / "db/migrations/009_cinemas.sql").read_text())
     assert conn.execute("SELECT cinema_id IS NOT NULL FROM screens").fetchone() == (True,)
+    for later in sorted((root / "db/migrations").glob("01[0-9]_*.sql")):   # bring the schema up to date
+        if not later.stem.endswith("_down"):
+            conn.execute(later.read_text())
     conn.row_factory = dict_row
     from app.routers.bookings import _booking_details
     booking = _booking_details("LEGACY", conn)

@@ -1,4 +1,4 @@
-"""Batch-persist CineBook's generated demo programmes, preserving existing shows."""
+"""Batch-persist CineBook's weekly programmes, preserving existing shows."""
 import sys
 import argparse
 from pathlib import Path
@@ -15,12 +15,13 @@ def main():
     import psycopg
     from dotenv import dotenv_values
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--rebuild", action="store_true", help="replace unbooked, unheld future demo shows at active cinemas")
+    parser.add_argument("--rebuild", action="store_true", help="replace unbooked, unheld future shows at active cinemas")
     args = parser.parse_args()
     values = dotenv_values(ROOT / "backend/.env")
     with psycopg.connect(values["DATABASE_URL"], autocommit=True) as connection:
         result = schedule_shows(connection,rebuild=args.rebuild)
-    print(f"Created {result['created']} weekly demo shows; freed {result['cleared']} unbooked, unheld shows.")
+    print(f"Created {result['created']} shows; freed {result['cleared']} unbooked, unheld shows; "
+          f"cancelled {result.get('cancelled_bookings', 0)} bookings on shows before their film's release.")
 
 
 if __name__ == "__main__":

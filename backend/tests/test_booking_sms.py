@@ -19,10 +19,10 @@ def test_invalid_phone_is_refused(client):
     assert "valid mobile number" in response.json()["detail"]
 
 
-def test_number_not_on_the_demo_list_is_refused(client):
+def test_number_not_on_the_sms_list_is_refused(client):
     response = _book(client, sms_consent=True, phone="9999999999")
     assert response.status_code == 422
-    assert "not registered for demo SMS" in response.json()["detail"]
+    assert "SMS updates are not available" in response.json()["detail"]
 
 
 def test_registered_number_passes_the_sms_check(client):
@@ -32,5 +32,10 @@ def test_registered_number_passes_the_sms_check(client):
 
 
 def test_no_consent_means_no_sms_check(client):
-    response = _book(client, phone="12345")
+    response = _book(client, phone="9999999999")
     assert response.status_code in (404, 503)
+
+
+def test_mobile_number_is_always_required(client):
+    assert _book(client).json() == {"detail": "Enter your mobile number"}
+    assert "valid mobile number" in _book(client, phone="12345").json()["detail"]

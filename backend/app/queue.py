@@ -1,4 +1,4 @@
-"""Booking confirmation, run in the API process right after the response."""
+"""The worker/ modules (confirmation, SMS, expiry sweep), loaded into the API process."""
 import importlib.util
 import logging
 import sys
@@ -10,7 +10,6 @@ import psycopg
 from psycopg.rows import dict_row
 
 from app.config import settings
-from app.holds import get_hold_store
 
 logger = logging.getLogger(__name__)
 
@@ -41,15 +40,3 @@ def local_worker():
 def sweep_local():
     with psycopg.connect(settings.database_url, autocommit=True, row_factory=dict_row) as connection:
         local_worker().sweep_stale_pending(connection)
-
-
-def send_booking_message(booking: dict) -> None:
-    try:
-        from app.email import send_confirmation
-        with psycopg.connect(settings.database_url, autocommit=True, row_factory=dict_row) as connection:
-            result = local_worker()._process_record(
-                connection, booking, release_hold=get_hold_store().release_hold,
-                send_email=send_confirmation)
-        logger.info(result)
-    except Exception:
-        logger.exception("Confirmation failed for %s", booking["booking_ref"])

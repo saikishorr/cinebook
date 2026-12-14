@@ -5,6 +5,7 @@ import ErrorState from '../components/ErrorState'
 import LoadingState from '../components/LoadingState'
 import MovieCard from '../components/MovieCard'
 import Shell from '../components/Shell'
+import { releaseInfo } from '../utils/format'
 import { useDocumentTitle } from '../utils/hooks'
 
 const ALL = 'All'
@@ -19,7 +20,7 @@ export default function Movies() {
 
   const load = useCallback(() => {
     let active = true
-    getMovies({ showing: true })
+    getMovies()
       .then(data => { if (active) setMovies(data) })
       .catch(requestError => { if (active) setError(requestError.message) })
       .finally(() => { if (active) setLoading(false) })
@@ -34,14 +35,22 @@ export default function Movies() {
     load()
   }
 
-  const languages = useMemo(() => [ALL, ...new Set(movies.map(movie => movie.language).filter(Boolean))], [movies])
+  // Released films with shows are "now showing"; films before their release date are "coming soon".
+  const [nowShowing, comingSoon] = useMemo(() => [
+    movies.filter(movie => !releaseInfo(movie).upcoming && movie.cinemas_count > 0),
+    movies.filter(movie => releaseInfo(movie).upcoming)
+      .sort((a, b) => a.release_date.localeCompare(b.release_date) || a.title.localeCompare(b.title)),
+  ], [movies])
+  const listed = useMemo(() => [...nowShowing, ...comingSoon], [nowShowing, comingSoon])
+  const languages = useMemo(() => [ALL, ...new Set(listed.map(movie => movie.language).filter(Boolean))], [listed])
 
-  const visible = useMemo(() => {
+  const matches = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    return movies.filter(movie =>
-      (language === ALL || movie.language === language) &&
-      (!needle || `${movie.title} ${movie.description || ''}`.toLowerCase().includes(needle)))
-  }, [movies, query, language])
+    return movie => (language === ALL || movie.language === language) &&
+      (!needle || `${movie.title} ${movie.description || ''}`.toLowerCase().includes(needle))
+  }, [query, language])
+  const visible = nowShowing.filter(matches)
+  const visibleSoon = comingSoon.filter(matches)
 
   const filtering = query.trim() !== '' || language !== ALL
 
@@ -60,10 +69,10 @@ export default function Movies() {
       </section>
       <div className="section-heading">
         <div><span className="eyebrow">THE BIG SCREEN</span><h2>In cinemas now</h2></div>
-        <span className="muted">{filtering ? `${visible.length} of ${movies.length}` : movies.length} films</span>
+        <span className="muted">{filtering ? `${visible.length} of ${nowShowing.length}` : nowShowing.length} films</span>
       </div>
 
-      {!loading && !error && movies.length > 0 && (
+      {!loading && !error && listed.length > 0 && (
         <div className="movie-toolbar">
           <label className="search-field">
             <span aria-hidden="true">⌕</span>
@@ -81,7 +90,7 @@ export default function Movies() {
         </div>
       )}
 
-      {loading ? <LoadingState /> : error ? <ErrorState message={error} onRetry={retry} /> : movies.length === 0 ? (
+      {loading ? <LoadingState /> : error ? <ErrorState message={error} onRetry={retry} /> : nowShowing.length === 0 ? (
         <EmptyState title="No movies showing right now">Check back soon for the latest releases.</EmptyState>
       ) : visible.length === 0 ? (
         <EmptyState title="No matching movies">
@@ -89,6 +98,16 @@ export default function Movies() {
         </EmptyState>
       ) : (
         <div className="movie-grid">{visible.map(movie => <MovieCard movie={movie} key={movie.id} />)}</div>
+      )}
+
+      {!loading && !error && visibleSoon.length > 0 && (
+        <>
+          <div className="section-heading">
+            <div><span className="eyebrow">ADVANCE BOOKING</span><h2>Coming soon</h2></div>
+            <span className="muted">{visibleSoon.length} films</span>
+          </div>
+          <div className="movie-grid">{visibleSoon.map(movie => <MovieCard movie={movie} key={movie.id} />)}</div>
+        </>
       )}
     </Shell>
   )

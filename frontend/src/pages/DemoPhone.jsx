@@ -25,7 +25,7 @@ function messageTime(value) {
 }
 
 export default function DemoPhone() {
-  useDocumentTitle('Demo Phone')
+  useDocumentTitle('SMS inbox')
   const [login, setLogin] = useState(savedLogin)
   const [form, setForm] = useState({ phone: '', accessCode: '' })
   const [inbox, setInbox] = useState(null)
@@ -64,7 +64,7 @@ export default function DemoPhone() {
     event.preventDefault()
     const details = { phone: form.phone.trim(), accessCode: form.accessCode.trim() }
     if (!details.phone || !details.accessCode) {
-      setError('Enter the demo phone number and the access code.')
+      setError('Enter your mobile number and the access code.')
       return
     }
     if (await load(details)) {
@@ -85,20 +85,20 @@ export default function DemoPhone() {
     <Shell>
       <div className="demo-phone-page">
         <div className="demo-phone-intro">
-          <span className="eyebrow">TRAINING DEMO</span>
-          <h1>Demo Phone<span className="accent">.</span></h1>
-          <p>When a booking is confirmed with the SMS option ticked, CineBook “sends” an SMS to a registered demo number. Real SMS delivery is not used in this demo: the messages appear here instead.</p>
+          <span className="eyebrow">YOUR MESSAGES</span>
+          <h1>SMS inbox<span className="accent">.</span></h1>
+          <p>When a booking is confirmed with the SMS option ticked, CineBook sends an SMS with your booking details and a chat link. You can also read those messages here.</p>
           <p className="muted">Tap the link in a message to open the booking’s chat page.</p>
         </div>
 
-        <div className="phone-frame" aria-label="Demo phone">
+        <div className="phone-frame" aria-label="SMS inbox">
           <div className="phone-notch" aria-hidden="true" />
           <div className="phone-screen">
             {!inbox ? (
               <form className="phone-login" onSubmit={unlock} noValidate>
                 <span className="phone-lock" aria-hidden="true">✦</span>
-                <h2>Unlock the Demo Phone</h2>
-                <label>Demo phone number
+                <h2>Open your inbox</h2>
+                <label>Mobile number
                   <input type="tel" inputMode="tel" autoComplete="tel" placeholder="e.g. 9812345678"
                          value={form.phone} onChange={event => setForm({ ...form, phone: event.target.value })} />
                 </label>

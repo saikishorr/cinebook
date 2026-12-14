@@ -15,3 +15,7 @@ frontend/dist/
 # Local backups and editor settings
 *.rar
 .vscode/
+
+# local server logs
+backend/.err
+backend/.out

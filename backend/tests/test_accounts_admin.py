@@ -9,6 +9,7 @@ from psycopg.rows import dict_row
 from app.admin_auth import hash_password
 from app.config import settings
 from app.routers import admin as admin_routes, auth as auth_routes
+from tests.conftest import free_start, pay
 
 PASSWORD = "Test password 123"
 
@@ -25,7 +26,7 @@ def env(client, database_url, monkeypatch):
         screen = conn.execute("""SELECT sc.id FROM screens sc JOIN cinemas ci ON ci.id = sc.cinema_id
                                  WHERE ci.is_active ORDER BY sc.id LIMIT 1""").fetchone()["id"]
         movie = conn.execute("SELECT id FROM movies WHERE is_active ORDER BY id LIMIT 1").fetchone()["id"]
-        start = datetime.now(timezone.utc) + timedelta(days=4, microseconds=secrets.randbelow(10 ** 6))
+        start = free_start(conn, screen, movie, datetime.now(timezone.utc) + timedelta(days=4, microseconds=secrets.randbelow(10 ** 6)))
         show_id = conn.execute("""INSERT INTO shows (movie_id, screen_id, start_time, regular_price, premium_price)
                                   VALUES (%s, %s, %s, 200, 350) RETURNING id""", (movie, screen, start)).fetchone()["id"]
         seats = [r["id"] for r in conn.execute("SELECT id FROM seats WHERE screen_id = %s ORDER BY id LIMIT 6", (screen,))]
@@ -67,10 +68,11 @@ def _book(client, env, headers, seat_index=0, email="someone-else@example.com"):
     hold = client.post(f"/shows/{env['show_id']}/holds", json={"seat_ids": [env["seats"][seat_index]]}, headers=headers)
     assert hold.status_code == 201, hold.text
     booking = client.post("/bookings", headers=headers, json={"hold_id": hold.json()["hold_id"], "full_name": "Asha Patil",
-                                                              "email": email})
+                                                              "email": email, "phone": "9812345678"})
     assert booking.status_code == 202, booking.text
     ref = booking.json()["booking_ref"]
-    assert client.get(f"/bookings/{ref}").json()["status"] == "CONFIRMED"     # inline worker confirms at once
+    pay(client, None, ref, headers=headers)
+    assert client.get(f"/bookings/{ref}", headers=headers).json()["status"] == "CONFIRMED"
     return ref
 
 
@@ -94,8 +96,9 @@ def test_booking_needs_sign_in_and_belongs_to_the_account(client, env):
     assert response.status_code == 401 and response.json() == {"detail": "Please sign in to continue"}
     headers, user = _register(client, env)
     ref = _book(client, env, headers)
-    detail = client.get(f"/bookings/{ref}").json()
-    assert detail["email"] == user["email"]                     # the account email wins over the form
+    detail = client.get(f"/bookings/{ref}", headers=headers).json()
+    assert detail["email"] == user["email"] and detail["is_owner"]  # the account email wins over the form
+    assert client.get(f"/bookings/{ref}").json()["email"] is None   # never shown to anyone else
     mine = client.get("/me/bookings", headers=headers).json()
     assert [b["booking_ref"] for b in mine] == [ref] and mine[0]["cancellable"] is True
     other_headers, _ = _register(client, env, "Other Person")

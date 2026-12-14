@@ -65,11 +65,18 @@ def make_booking(connection):
             for seat_id in seat_ids:
                 cur.execute("INSERT INTO booking_seats (booking_id, show_id, seat_id, price) VALUES (%s, %s, %s, 250)",
                             (booking_id, show["id"], seat_id))
+            # The claimed seat hold behind the booking, as the API leaves it.
+            cur.execute("""INSERT INTO seat_holds (hold_id, show_id, seat_ids, expires_at, booking_ref)
+                           VALUES (%s, %s, %s, now() + interval '5 minutes', %s)""",
+                        (f"hold-{tag}", show["id"], seat_ids, f"WT{tag}"))
         created.append((booking_id, customer_id))
-        return {"booking_id": booking_id, "booking_ref": f"WT{tag}", "hold_id": "test-hold", "show_id": show["id"]}
+        return {"booking_id": booking_id, "booking_ref": f"WT{tag}", "payment_ref": "TESTPAY",
+                "hold_id": f"hold-{tag}", "show_id": show["id"]}
 
     yield _make
     with connection.cursor() as cur:
         for booking_id, customer_id in created:
+            cur.execute("DELETE FROM seat_holds WHERE booking_ref = (SELECT booking_ref FROM bookings WHERE id = %s)",
+                        (booking_id,))
             cur.execute("DELETE FROM bookings WHERE id = %s", (booking_id,))
             cur.execute("DELETE FROM customers WHERE id = %s", (customer_id,))

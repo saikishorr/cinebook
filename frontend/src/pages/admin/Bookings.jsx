@@ -137,7 +137,7 @@ export default function Bookings({ can, onSignOut }) {
         </aside>
       )}
       <ReasonDialog open={cancelOpen} busy={busy} title={`Cancel ${selected?.booking_ref}?`} confirmLabel="Cancel & refund"
-                    message="The seats are released, the customer gets a full (simulated) refund and a cancellation email. Staff cancellations ignore the 2-hour customer cutoff."
+                    message="The seats are released, the full amount is refunded through Razorpay and the customer gets a cancellation email. Staff cancellations ignore the 2-hour customer cutoff."
                     onConfirm={cancel} onClose={() => setCancelOpen(false)} />
       <Toast message={toast} />
     </div>

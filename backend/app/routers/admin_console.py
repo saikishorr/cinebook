@@ -336,6 +336,7 @@ class AdminCinema(BaseModel):
     name: str
     chain: str
     area: str
+    city: str
     address: str | None
     is_active: bool
     screens_count: int
@@ -345,10 +346,16 @@ class AdminCinema(BaseModel):
 
 
 class CinemaUpdate(BaseModel):
-    is_active: bool
+    """Switch a theatre on or off, and/or edit its details. Omitted fields stay as they are."""
+    is_active: bool | None = None
+    name: str | None = Field(default=None, min_length=2, max_length=100)
+    city: str | None = Field(default=None, min_length=2, max_length=60)
+    area: str | None = Field(default=None, min_length=2, max_length=80)
+    address: str | None = Field(default=None, max_length=300)
+    chain: str | None = Field(default=None, min_length=2, max_length=60)
 
 
-_CINEMA_SELECT = """SELECT ci.id, ci.name, ci.chain, ci.area, ci.address, ci.is_active,
+_CINEMA_SELECT = """SELECT ci.id, ci.name, ci.chain, ci.area, ci.city, ci.address, ci.is_active,
     (SELECT count(*) FROM screens sc WHERE sc.cinema_id = ci.id) AS screens_count,
     (SELECT count(*) FROM seats st JOIN screens sc ON sc.id = st.screen_id WHERE sc.cinema_id = ci.id) AS seats_total,
     (SELECT count(*) FROM shows s JOIN screens sc ON sc.id = s.screen_id
@@ -370,12 +377,27 @@ def update_cinema(cinema_id: int, body: CinemaUpdate, admin=Depends(require_perm
     try:
         with connection.transaction():
             connection.execute("SELECT pg_advisory_xact_lock(641902109)")
-            row = connection.execute("UPDATE cinemas SET is_active = %s WHERE id = %s RETURNING id", (body.is_active, cinema_id)).fetchone()
+            details = {key: " ".join(value.split()) if isinstance(value, str) else value
+                       for key, value in body.model_dump(exclude_unset=True).items() if key != "is_active"}
+            if any(value is None for key, value in details.items() if key != "address"):
+                raise HTTPException(status_code=422, detail="Only the address can be cleared")
+            if "city" in details:
+                details["city"] = details["city"].title()
+            row = connection.execute("SELECT id, is_active FROM cinemas WHERE id = %s FOR UPDATE", (cinema_id,)).fetchone()
             if row is None:
                 raise HTTPException(status_code=404, detail="Cinema not found")
-            audit.record(connection, admin, "cinema.activate" if body.is_active else "cinema.deactivate", "cinema", cinema_id)
-            # Deactivating frees the cinema's unbooked future shows; activating gives it a weekly programme.
-            schedule_shows(connection)
+            if details:
+                assignments = ", ".join(f"{column} = %({column})s" for column in details)
+                connection.execute(f"UPDATE cinemas SET {assignments} WHERE id = %(id)s", {**details, "id": cinema_id})
+                audit.record(connection, admin, "cinema.update", "cinema", cinema_id, **details)
+            if body.is_active is not None and body.is_active != row["is_active"]:
+                connection.execute("UPDATE cinemas SET is_active = %s WHERE id = %s", (body.is_active, cinema_id))
+                audit.record(connection, admin, "cinema.activate" if body.is_active else "cinema.deactivate", "cinema", cinema_id)
+                if body.is_active and not connection.execute("SELECT 1 FROM screens WHERE cinema_id = %s",
+                                                              (cinema_id,)).fetchone():
+                    raise HTTPException(status_code=409, detail="Add at least one screen before switching the theatre on")
+                # Deactivating frees the cinema's unbooked future shows; activating gives it a weekly programme.
+                schedule_shows(connection)
         connection.commit()
     except ValueError as error:
         connection.rollback()
@@ -386,6 +408,8 @@ def update_cinema(cinema_id: int, body: CinemaUpdate, admin=Depends(require_perm
 # ---------------------------------------------------------------- shows
 class AdminShow(BaseModel):
     id: int
+    screen_id: int
+    source: Literal["AUTO", "ADMIN"] = "AUTO"     # ADMIN = scheduled by hand in the admin console
     movie_id: int
     movie_title: str
     screen_name: str
@@ -404,7 +428,7 @@ class ShowCancelResult(BaseModel):
     cancelled_bookings: int
 
 
-_SHOW_SELECT = """SELECT s.id, s.movie_id, m.title AS movie_title, sc.name AS screen_name, sc.format AS screen_format, s.start_time,
+_SHOW_SELECT = """SELECT s.id, s.screen_id, s.source, s.movie_id, m.title AS movie_title, sc.name AS screen_name, sc.format AS screen_format, s.start_time,
     s.status, s.cancelled_reason,
     (SELECT count(*) FROM seats st WHERE st.screen_id = s.screen_id) AS seats_total,
     (SELECT count(*) FROM booking_seats bs JOIN bookings b ON b.id = bs.booking_id
@@ -584,3 +608,55 @@ def list_audit(action: str | None = Query(None, max_length=60), limit: int = Que
 
 
 _ = ROLES  # re-exported for tests
+
+
+# ---------------------------------------------------------------- payment settings
+class PaymentModeOption(BaseModel):
+    mode: Literal["RAZORPAY", "LOCAL_TEST"]
+    label: str
+    available: bool
+    problem: str | None
+
+
+class PaymentSettings(BaseModel):
+    mode: Literal["RAZORPAY", "LOCAL_TEST"]
+    razorpay_env: str
+    options: list[PaymentModeOption]
+    updated_by: str | None
+    updated_at: datetime | None
+
+
+class PaymentModeChange(BaseModel):
+    mode: Literal["RAZORPAY", "LOCAL_TEST"]
+
+
+def _payment_settings(connection):
+    from app import payments
+    row = connection.execute("SELECT updated_by, updated_at FROM app_settings WHERE key = 'payment_mode'").fetchone() or {}
+    labels = {"RAZORPAY": f"Razorpay ({settings.razorpay_environment} keys)", "LOCAL_TEST": "CineBook test payments (no money moves)"}
+    return {"mode": payments.payment_mode(connection), "razorpay_env": settings.razorpay_environment,
+            "options": [{"mode": mode, "label": labels[mode], "available": payments.mode_problem(mode) is None,
+                         "problem": payments.mode_problem(mode)} for mode in payments.MODES],
+            "updated_by": row.get("updated_by"), "updated_at": _local(row.get("updated_at"))}
+
+
+@router.get("/settings/payments", response_model=PaymentSettings)
+def read_payment_settings(admin=Depends(require_permission("settings.manage")),
+                          connection: Connection = Depends(get_connection)):
+    return _payment_settings(connection)
+
+
+@router.put("/settings/payments", response_model=PaymentSettings)
+def change_payment_mode(body: PaymentModeChange, admin=Depends(require_permission("settings.manage")),
+                        connection: Connection = Depends(get_connection)):
+    """Switch new payments between Razorpay and the test page. Payments already started finish where they began."""
+    from app import payments
+    problem = payments.mode_problem(body.mode)
+    if problem:
+        raise HTTPException(status_code=409, detail=problem)
+    with connection.transaction():
+        previous = payments.payment_mode(connection)
+        payments.set_payment_mode(connection, body.mode, admin["username"])
+        audit.record(connection, admin, "settings.payment_mode", "setting", "payment_mode", previous=previous, mode=body.mode)
+    connection.commit()
+    return _payment_settings(connection)

@@ -71,3 +71,76 @@ UPDATE movies SET genres = ARRAY['Science Fiction', 'Thriller'], release_date = 
 WHERE title = 'The Last Signal';
 UPDATE movies SET genres = ARRAY['Comedy', 'Adventure'], release_date = DATE '2026-10-17'
 WHERE title = 'Chandni Chowk Express';
+
+-- ---------------------------------------------------------------- Theatres, screens and food (migration 016)
+-- Two CineBook theatres in two cities, each with its own screens, seat categories and food menu.
+-- source_key 'seed:...' keeps them switched on when the curated Pune import runs.
+INSERT INTO cinemas (source_key, name, chain, area, address, city, latitude, longitude, location_precision, is_active)
+VALUES
+    ('seed:cinebook-pune-central', 'CineBook Pune Central', 'CineBook', 'Shivajinagar',
+     'FC Road, Shivajinagar, Pune 411005', 'Pune', 18.5236, 73.8411, 'area', TRUE),
+    ('seed:cinebook-mumbai-andheri', 'CineBook Andheri West', 'CineBook', 'Andheri West',
+     'Link Road, Andheri West, Mumbai 400053', 'Mumbai', 19.1364, 72.8296, 'area', TRUE)
+ON CONFLICT (source_key) DO UPDATE SET is_active = TRUE, city = EXCLUDED.city;
+
+-- Screens: rows x seats per row; the rear rows are Premium and the very back rows Recliner.
+INSERT INTO screens (cinema_id, name, format, total_rows, seats_per_row, section_names)
+SELECT c.id, v.name, v.format, v.total_rows, v.seats_per_row,
+       '{"R":"Classic","P":"Premium","L":"Recliner"}'::jsonb
+FROM cinemas c
+JOIN (VALUES
+    ('seed:cinebook-pune-central',   'Screen 1', 'Dolby Atmos', 10, 14),
+    ('seed:cinebook-pune-central',   'Screen 2', '2D',           8, 12),
+    ('seed:cinebook-pune-central',   'Screen 3', '3D',           6, 10),
+    ('seed:cinebook-mumbai-andheri', 'Screen 1', 'IMAX',        12, 16),
+    ('seed:cinebook-mumbai-andheri', 'Screen 2', '2D',           8, 12)
+) AS v(source_key, name, format, total_rows, seats_per_row) ON v.source_key = c.source_key
+ON CONFLICT (cinema_id, name) DO NOTHING;
+
+INSERT INTO seats (screen_id, row_label, seat_number, seat_type)
+SELECT sc.id, chr(64 + r.row_no), n.seat_no,
+       CASE WHEN sc.total_rows >= 10 AND r.row_no = sc.total_rows THEN 'RECLINER'
+            WHEN r.row_no > sc.total_rows - (CASE WHEN sc.total_rows >= 10 THEN 3 ELSE 2 END) THEN 'PREMIUM'
+            ELSE 'REGULAR' END
+FROM screens sc JOIN cinemas c ON c.id = sc.cinema_id
+CROSS JOIN LATERAL generate_series(1, sc.total_rows) AS r(row_no)
+CROSS JOIN LATERAL generate_series(1, sc.seats_per_row) AS n(seat_no)
+WHERE c.source_key IN ('seed:cinebook-pune-central', 'seed:cinebook-mumbai-andheri')
+ON CONFLICT (screen_id, row_label, seat_number) DO NOTHING;
+
+-- Menus: 8 items per seeded theatre (Mumbai prices are a little higher).
+INSERT INTO menu_items (cinema_id, name, category, price, description)
+SELECT c.id, v.name, v.category,
+       CASE WHEN c.source_key = 'seed:cinebook-mumbai-andheri' THEN v.price + 20 ELSE v.price END, v.description
+FROM cinemas c
+CROSS JOIN (VALUES
+    ('Salted Popcorn (Regular)',  'POPCORN',  180.00, 'Freshly popped, lightly salted'),
+    ('Caramel Popcorn (Large)',   'POPCORN',  290.00, 'Crunchy caramel coating'),
+    ('Cheese Nachos',             'SNACK',    220.00, 'Tortilla chips with warm cheese dip'),
+    ('Veg Samosa (2 pcs)',        'SNACK',    120.00, 'With mint chutney'),
+    ('Coca-Cola (500 ml)',        'BEVERAGE', 130.00, 'Chilled fountain drink'),
+    ('Cold Coffee',               'BEVERAGE', 170.00, 'Iced, with a scoop of vanilla'),
+    ('Chocolate Brownie',         'DESSERT',  150.00, 'Served warm'),
+    ('Movie Combo',               'COMBO',    399.00, 'Large salted popcorn + 2 drinks')
+) AS v(name, category, price, description)
+WHERE c.source_key IN ('seed:cinebook-pune-central', 'seed:cinebook-mumbai-andheri')
+ON CONFLICT (cinema_id, lower(name)) DO NOTHING;
+-- One item out of stock in Pune, so the "cannot order out-of-stock items" rule can be tried at once.
+UPDATE menu_items SET is_available = FALSE
+WHERE name = 'Chocolate Brownie'
+  AND cinema_id = (SELECT id FROM cinemas WHERE source_key = 'seed:cinebook-pune-central');
+
+-- Every other theatre gets a standard starter menu the first time (managers edit it in the admin console).
+INSERT INTO menu_items (cinema_id, name, category, price, description)
+SELECT c.id, v.name, v.category, v.price, v.description
+FROM cinemas c
+CROSS JOIN (VALUES
+    ('Salted Popcorn (Regular)', 'POPCORN',  180.00, 'Freshly popped, lightly salted'),
+    ('Caramel Popcorn (Large)',  'POPCORN',  290.00, 'Crunchy caramel coating'),
+    ('Cheese Nachos',            'SNACK',    220.00, 'Tortilla chips with warm cheese dip'),
+    ('Coca-Cola (500 ml)',       'BEVERAGE', 130.00, 'Chilled fountain drink'),
+    ('Mineral Water',            'BEVERAGE',  60.00, '1 litre'),
+    ('Movie Combo',              'COMBO',    399.00, 'Large salted popcorn + 2 drinks')
+) AS v(name, category, price, description)
+WHERE NOT EXISTS (SELECT 1 FROM menu_items m WHERE m.cinema_id = c.id)
+ON CONFLICT (cinema_id, lower(name)) DO NOTHING;

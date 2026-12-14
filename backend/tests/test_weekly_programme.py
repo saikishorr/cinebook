@@ -201,8 +201,12 @@ def test_off_plan_protected_show_blocks_only_its_intervals(weekly_db):
     lineup = {r['movie_id'] for r in baseline if r['cinema_id']==hall['cinema_id']}
     film = next(i for i in range(1,13) if i not in lineup)
     reference = next(r for r in baseline if r['screen_id']==hall['id'] and r['start_time'].astimezone(ZONE).date()==FRIDAY+timedelta(days=6))
+    # An overlapping booked show can only be legacy data (from before migration 016 refused overlaps),
+    # so switch the overlap trigger off in this throw-away schema to create one.
+    conn.execute("ALTER TABLE shows DISABLE TRIGGER shows_no_overlap")
     extra = conn.execute("INSERT INTO shows (screen_id,movie_id,start_time,regular_price,premium_price) VALUES (%s,%s,%s,190,290) RETURNING *",
                          (hall['id'],film,reference['start_time']+timedelta(minutes=5))).fetchone()
+    conn.execute("ALTER TABLE shows ENABLE TRIGGER shows_no_overlap")
     duration = conn.execute("SELECT duration_minutes FROM movies WHERE id=%s", (film,)).fetchone()['duration_minutes']
     customer = conn.execute("INSERT INTO customers (full_name,email) VALUES ('Exception','exception@example.com') RETURNING id").fetchone()['id']
     conn.execute("INSERT INTO bookings (booking_ref,customer_id,show_id,total_amount) VALUES ('EXCEPTION',%s,%s,190)", (customer,extra['id']))

@@ -177,7 +177,7 @@ def my_bookings(user=Depends(require_user), connection: Connection = Depends(get
 
 @router.post("/me/bookings/{booking_ref}/cancel", response_model=BookingDetails)
 def cancel_my_booking(booking_ref: str, user=Depends(require_user), connection: Connection = Depends(get_connection)):
-    from app.routers.bookings import _booking_details
+    from app.routers.bookings import _booking_details, for_viewer
     with connection.transaction(), connection.cursor() as cursor:
         cursor.execute("""SELECT b.id, b.status, b.show_id, s.start_time FROM bookings b JOIN shows s ON s.id = b.show_id
                           WHERE b.booking_ref = %s AND b.user_id = %s FOR UPDATE OF b""", (booking_ref, user["id"]))
@@ -193,4 +193,4 @@ def cancel_my_booking(booking_ref: str, user=Depends(require_user), connection: 
         cancel_booking_row(cursor, booking["id"], "CUSTOMER")
     connection.commit()
     email_cancellation(connection, booking_ref, booking["show_id"])
-    return _booking_details(booking_ref, connection)
+    return for_viewer(_booking_details(booking_ref, connection), user)

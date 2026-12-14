@@ -59,6 +59,19 @@ export function dayLabel(key) {
   return relativeDay(`${key}T12:00:00+05:30`)
 }
 
+/** Today's cinema day (India time) as YYYY-MM-DD. */
+export function todayKey() {
+  return dayKey(Date.now())
+}
+
+/** Whether a film is still to be released, with a short label such as "Releases Wed 16 Dec". */
+export function releaseInfo(movie) {
+  const date = movie?.release_date
+  if (!date || date <= todayKey()) return { upcoming: false, label: '' }
+  const day = dayLabel(date)
+  return { upcoming: true, label: `Releases ${day === 'Tomorrow' ? 'tomorrow' : day}` }
+}
+
 /** How full a show is, for colouring showtimes: 'ok', 'filling' (under 40% left) or 'almost' (under 15%). */
 export function fillLevel(show) {
   if (!show.seats_total) return 'ok'

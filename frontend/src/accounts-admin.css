@@ -193,3 +193,20 @@
   .admin-content,.admin-topbar{padding-left:16px;padding-right:16px}
   .audit-list li{grid-template-columns:1fr;gap:4px}
 }
+.payment-modes{display:grid;gap:14px;max-width:760px}.payment-mode{display:flex;align-items:center;gap:16px;text-align:left;color:inherit;cursor:pointer;width:100%;font:inherit}.payment-mode:disabled{cursor:not-allowed;opacity:.55}.payment-mode.active{border-color:#edb85e88}.payment-mode-text{display:flex;flex-direction:column;gap:5px;flex:1}.payment-mode-text small{color:#aaa69c;font-size:12px;line-height:1.5}.payment-mode-text .mode-problem{color:#ef9285}.mode-switch{flex:none;width:46px;height:26px;border-radius:13px;background:#3a3934;position:relative;transition:background .2s}.mode-switch i{position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#d8d4ca;transition:left .2s}.mode-switch.on{background:#dc9f42}.mode-switch.on i{left:23px;background:#21180c}.payment-mode-note{margin-top:16px;max-width:760px}.test-gateway{border-color:#edb85e55}.test-gateway-actions{display:flex;flex-direction:column;gap:12px;align-items:center;margin:8px 0}
+
+/* ---- Theatres, screens, scheduling and menus ---- */
+.venue-tabs{margin:6px 0 16px}
+.venue-form{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px;align-items:end}
+.venue-form fieldset{display:contents;border:0;margin:0;padding:0}
+.venue-field{display:grid;gap:6px;font-size:12px;color:#a5a39d}
+.venue-field.wide,.venue-hint.wide{grid-column:1/-1}
+.venue-hint{margin:0;font-size:12px;color:#a5a39d}
+.venue-actions{grid-column:1/-1;display:flex;justify-content:flex-end;gap:10px}
+.admin-card h3{margin:22px 0 10px;font-size:14px}
+.schedule-box{border:1px solid rgba(244,213,159,.14);border-radius:12px;padding:14px 16px;margin:12px 0 18px}
+.schedule-box h3{margin:0 0 12px;display:flex;justify-content:space-between}
+.schedule-open{margin:12px 0 16px}
+.admin-badge-inline{display:block;color:#edba61;font-size:11px}
+.admin-table td small{display:block;color:#a5a39d}
+.row-actions{display:flex;gap:12px;justify-content:flex-end;flex-wrap:wrap}

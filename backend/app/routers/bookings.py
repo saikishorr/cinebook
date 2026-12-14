@@ -3,9 +3,10 @@ import secrets
 import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+import json
+from fastapi import APIRouter, Depends, HTTPException, Request
 from psycopg import Connection
-from psycopg.errors import UniqueViolation
+from psycopg.errors import CheckViolation, UniqueViolation
 from app.holds import get_hold_store
 from app.holds.base import StoreUnavailable
 from app import queue
@@ -15,9 +16,10 @@ from app.cinema_queries import CINEMA_FIELDS
 from app.models import BookingAccepted, BookingDetails, CreateBookingRequest, CancelBookingRequest
 from app.ratelimit import SlidingWindowLimiter, client_key
 from app.cancellation import cancel_booking_row, email_cancellation
-from app.user_auth import booking_user
+from app.user_auth import booking_user, optional_user
 from app.phone import mask_phone, normalize_phone
 from app.pricing import seat_price
+from app.food import booking_food, price_food, save_food
 
 router = APIRouter(prefix="/bookings", tags=["bookings"])
 logger = logging.getLogger(__name__)
@@ -29,23 +31,27 @@ def _new_booking_ref() -> str:
     return "BK" + "".join(secrets.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") for _ in range(6))
 
 
-def _sms_phone_for(request: CreateBookingRequest) -> str | None:
-    """Phase 2: the number to send the demo SMS to, or None when the customer did not ask for one.
+MAX_UNPAID_BOOKINGS = 2     # per account: stops one customer locking up seats without paying
 
-    Checked before anything else, so an unusable number never costs a seat hold."""
-    if not request.sms_consent:
-        return None
+
+def _mobile(request: CreateBookingRequest) -> str:
+    """The customer's mobile number (the payment gateway needs it), checked before any seat hold is touched."""
     if not request.phone or not request.phone.strip():
-        raise HTTPException(status_code=422, detail="Enter your mobile number to receive the SMS")
+        raise HTTPException(status_code=422, detail="Enter your mobile number")
     try:
-        phone = normalize_phone(request.phone)
+        return normalize_phone(request.phone)
     except ValueError as error:
         raise HTTPException(status_code=422,
                             detail="Enter a valid mobile number, for example 9812345678 or +919812345678") from error
+
+
+def _sms_phone_for(request: CreateBookingRequest, phone: str) -> str | None:
+    """The number to send the booking SMS to, or None when the customer did not ask for one."""
+    if not request.sms_consent:
+        return None
     if phone not in settings.sms_demo_number_set:
         raise HTTPException(status_code=422,
-                            detail="This number is not registered for demo SMS. Ask your trainer to add it, "
-                                   "or untick the SMS option.")
+                            detail="SMS updates are not available for this number yet. Untick the SMS option to continue.")
     return phone
 
 
@@ -57,18 +63,20 @@ def _release_claim(hold_id: str, booking_ref: str) -> None:
 
 
 @router.post("", response_model=BookingAccepted, status_code=202)
-def create_booking(request: CreateBookingRequest, background_tasks: BackgroundTasks, connection: Connection = Depends(get_connection),
+def create_booking(request: CreateBookingRequest, connection: Connection = Depends(get_connection),
                    user=Depends(booking_user)):
     if user is not None:
         # The ticket belongs to the signed-in account: its email receives the confirmation.
         request = request.model_copy(update={"email": user["email"]})
-    sms_phone = _sms_phone_for(request)
+    phone = _mobile(request)
+    sms_phone = _sms_phone_for(request, phone)
     queue.sweep_local()
     try:
         hold = get_hold_store().get_hold(request.hold_id)
     except StoreUnavailable as error:
         raise HTTPException(status_code=503, detail="Seat hold service is unavailable") from error
-    if hold is None:
+    # A hold that belongs to another account looks exactly like a missing one.
+    if hold is None or (hold.get("user_id") is not None and (user is None or user["id"] != hold["user_id"])):
         raise HTTPException(status_code=404, detail="Hold not found")
     if int(hold["expires_at"]) <= time.time():
         raise HTTPException(status_code=409, detail="Your hold has expired")
@@ -85,19 +93,21 @@ def create_booking(request: CreateBookingRequest, background_tasks: BackgroundTa
             raise HTTPException(status_code=409, detail="Your hold has expired")
         if claim_status == "ALREADY_CLAIMED":
             with connection.cursor() as cursor:
-                cursor.execute("""SELECT b.status, s.start_time FROM bookings AS b
+                cursor.execute("""SELECT b.status, b.payment_expires_at, s.start_time FROM bookings AS b
                                   JOIN shows AS s ON s.id = b.show_id WHERE b.booking_ref = %s""", (existing_ref,))
                 row = cursor.fetchone()
             if row and row["start_time"] <= datetime.now(timezone.utc):
                 raise HTTPException(status_code=409, detail="This show has already started")
-            return {"booking_ref": existing_ref, "status": row["status"] if row else "PENDING"}
+            return {"booking_ref": existing_ref, "status": row["status"] if row else "PENDING",
+                    "payment_expires_at": _local(row["payment_expires_at"]) if row else None}
 
         try:
             # One transaction keeps the customer, booking, and all seat rows together.
             with connection.transaction():
                 with connection.cursor() as cursor:
                     cursor.execute("""SELECT s.id, s.screen_id, s.regular_price, s.premium_price, s.recliner_price, s.start_time,
-                                             s.status FROM shows AS s WHERE s.id = %s""", (hold["show_id"],))
+                                             s.status, sc.cinema_id FROM shows AS s JOIN screens sc ON sc.id = s.screen_id
+                                      WHERE s.id = %s""", (hold["show_id"],))
                     show = cursor.fetchone()
                     if show is None:
                         raise HTTPException(status_code=409, detail="Your hold has expired")
@@ -112,24 +122,45 @@ def create_booking(request: CreateBookingRequest, background_tasks: BackgroundTa
                     if len(seats) != len(hold["seat_ids"]):
                         raise HTTPException(status_code=409, detail="Your hold has expired")
                     priced_seats = [(seat, seat_price(show, seat["seat_type"])) for seat in seats]
-                    total = sum((price for _, price in priced_seats), start=0)
+                    ticket_total = sum((price for _, price in priced_seats), start=0)
+                    # Food comes only from this show's theatre and only while in stock; priced from the menu now.
+                    food_order, food_total = price_food(cursor, show["cinema_id"], request.food_items)
+                    total = ticket_total + food_total
+                    if user is not None:
+                        cursor.execute("SELECT count(*) AS n FROM bookings WHERE user_id = %s AND status = 'PENDING'",
+                                       (user["id"],))
+                        if cursor.fetchone()["n"] >= MAX_UNPAID_BOOKINGS:
+                            raise HTTPException(status_code=429, detail="You already have unpaid bookings. Pay for them "
+                                                "or wait for them to expire before booking again.")
                     cursor.execute("""INSERT INTO customers (full_name, email, phone)
                                       VALUES (%s, %s, %s)
                                       ON CONFLICT (email) DO UPDATE SET email = customers.email
-                                      RETURNING id""", (request.full_name, request.email, request.phone))
+                                      RETURNING id""", (request.full_name, request.email, phone))
                     customer_id = cursor.fetchone()["id"]
+                    snapshot = [{"seat_id": seat["id"], "price": str(price)} for seat, price in priced_seats]
                     cursor.execute("""INSERT INTO bookings (booking_ref, customer_id, show_id, status, total_amount,
-                                                          sms_phone, sms_consent, customer_name, customer_phone, user_id)
-                                      VALUES (%s, %s, %s, 'PENDING', %s, %s, %s, %s, %s, %s) RETURNING id""",
+                                                          sms_phone, sms_consent, customer_name, customer_phone, user_id,
+                                                          payment_expires_at, seat_snapshot, food_amount)
+                                      VALUES (%s, %s, %s, 'PENDING', %s, %s, %s, %s, %s, %s,
+                                              now() + (%s * interval '1 minute'), %s, %s)
+                                      RETURNING id, payment_expires_at""",
                                    (booking_ref, customer_id, hold["show_id"], total,
-                                    sms_phone, sms_phone is not None, request.full_name, request.phone,
-                                    user["id"] if user else None))
-                    booking_id = cursor.fetchone()["id"]
+                                    sms_phone, sms_phone is not None, request.full_name, phone,
+                                    user["id"] if user else None, settings.payment_window_minutes, json.dumps(snapshot),
+                                    food_total))
+                    created = cursor.fetchone()
+                    booking_id, payment_expires_at = created["id"], created["payment_expires_at"]
                     for seat, price in priced_seats:
                         cursor.execute("""INSERT INTO booking_seats (booking_id, show_id, seat_id, price)
                                           VALUES (%s, %s, %s, %s)""",
                                        (booking_id, hold["show_id"], seat["id"], price))
+                    # Same transaction: if anything above fails, no food order is left behind.
+                    save_food(cursor, booking_id, food_order)
             break
+        except CheckViolation as error:
+            # The database's own menu check (another theatre's item, or out of stock since we read it).
+            _release_claim(request.hold_id, booking_ref)
+            raise HTTPException(status_code=409, detail="One of the food items can no longer be ordered") from error
         except UniqueViolation as error:
             constraint = getattr(error.diag, "constraint_name", None)
             if constraint == "bookings_booking_ref_key" and attempt < 2:
@@ -153,28 +184,29 @@ def create_booking(request: CreateBookingRequest, background_tasks: BackgroundTa
         raise HTTPException(status_code=503, detail="Could not create booking")
 
     connection.commit()
-    # Confirm after commit so the confirmation always reads the complete booking from PostgreSQL.
-    try:
-        message = {"booking_ref": booking_ref, "booking_id": booking_id,
-                   "hold_id": request.hold_id, "show_id": int(hold["show_id"])}
-        background_tasks.add_task(queue.send_booking_message, message)
-    except Exception as error:
-        # Keep the failed order for audit, while removing its seat rows so seats can be sold again.
-        with connection.transaction():
-            with connection.cursor() as cursor:
-                cursor.execute("UPDATE bookings SET status = 'FAILED' WHERE id = %s", (booking_id,))
-                cursor.execute("DELETE FROM booking_seats WHERE booking_id = %s", (booking_id,))
-        _release_claim(request.hold_id, booking_ref)
-        logger.warning("Could not schedule booking confirmation: %s", error)
-        raise HTTPException(status_code=503, detail="Booking service is temporarily unavailable") from error
-    return {"booking_ref": booking_ref, "status": "PENDING"}
+    # The seats stay reserved for this booking until it is paid or payment_expires_at passes.
+    return {"booking_ref": booking_ref, "status": "PENDING", "payment_expires_at": _local(payment_expires_at)}
+
+
+def _local(value):
+    return value.astimezone(ZoneInfo(settings.app_timezone)) if value else None
 
 
 @router.get("/{booking_ref}", response_model=BookingDetails)
-def read_booking(booking_ref: str, request: Request, connection: Connection = Depends(get_connection)):
+def read_booking(booking_ref: str, request: Request, user=Depends(optional_user),
+                 connection: Connection = Depends(get_connection)):
     if not lookup_limiter.allow(client_key(request)):
         raise HTTPException(status_code=429, detail="Too many requests. Please wait a minute and try again.")
-    return _booking_details(booking_ref, connection)
+    return for_viewer(_booking_details(booking_ref, connection), user)
+
+
+def for_viewer(booking: dict, user) -> dict:
+    """Anyone with the reference sees the ticket; only the owning account sees the contact details."""
+    booking["is_owner"] = user is not None and booking.get("user_id") == user["id"]
+    if not booking["is_owner"]:
+        booking["email"] = None
+        booking["phone"] = None
+    return booking
 
 
 def _booking_details(booking_ref, connection):
@@ -183,7 +215,10 @@ def _booking_details(booking_ref, connection):
                                  COALESCE(b.customer_phone, c.phone) AS phone,
                                  m.title AS movie_title, sc.name AS screen_name, s.start_time,
                                  b.total_amount, b.payment_ref, b.created_at, b.confirmed_at,
-                                 b.sms_consent, b.sms_phone, b.cancelled_at, b.refund_ref,
+                                 b.sms_consent, b.sms_phone, b.cancelled_at, b.refund_ref, b.refund_status,
+                                 b.payment_expires_at, b.user_id, b.id AS booking_id, b.food_amount,
+                                 (SELECT p.status FROM payments p WHERE p.booking_id = b.id
+                                  ORDER BY p.id DESC LIMIT 1) AS payment_status,
                                  m.language AS movie_language, m.duration_minutes
                           FROM bookings AS b JOIN customers AS c ON c.id = b.customer_id
                           JOIN shows AS s ON s.id = b.show_id JOIN movies AS m ON m.id = s.movie_id
@@ -196,6 +231,8 @@ def _booking_details(booking_ref, connection):
                           WHERE bs.booking_id = (SELECT id FROM bookings WHERE booking_ref = %s)
                           ORDER BY seat.row_label, seat.seat_number""", (booking_ref,))
         booking["seats"] = cursor.fetchall()
+        booking["food_items"] = booking_food(cursor, booking.pop("booking_id"))
+    booking["ticket_amount"] = booking["total_amount"] - booking["food_amount"]
     booking["sms_phone_masked"] = mask_phone(booking.pop("sms_phone"))
     zone = ZoneInfo(settings.app_timezone)
     booking["start_time"] = booking["start_time"].astimezone(zone)
@@ -214,6 +251,14 @@ def _booking_details(booking_ref, connection):
     booking["cancellable"] = booking["status"] == "CONFIRMED" and datetime.now(timezone.utc) < deadline
     if booking["cancelled_at"]:
         booking["cancelled_at"] = booking["cancelled_at"].astimezone(zone)
+    expires = booking.pop("payment_expires_at")
+    pending = booking["status"] == "PENDING" and expires is not None
+    booking["payment_expires_at"] = expires.astimezone(zone) if pending else None
+    booking["payment_seconds_remaining"] = (max(0, int((expires - datetime.now(timezone.utc)).total_seconds()))
+                                            if pending else None)
+    from app.payments import mode_problem, payment_mode
+    booking["payment_mode"] = payment_mode(connection)
+    booking["payments_enabled"] = mode_problem(booking["payment_mode"]) is None
     return booking
 
 
@@ -239,4 +284,4 @@ def cancel_booking(booking_ref: str, body: CancelBookingRequest, request: Reques
         cancel_booking_row(cursor, booking["id"], "CUSTOMER")
     connection.commit()
     email_cancellation(connection, booking_ref, booking["show_id"])
-    return _booking_details(booking_ref, connection)
+    return for_viewer(_booking_details(booking_ref, connection), None)

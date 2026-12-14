@@ -82,8 +82,6 @@
 @media(max-width:480px){.detail-hero.has-backdrop{padding:16px}}
 @media print{.tmdb-credit{display:none}}
 /* ---------------------------------------------------------------- Pune cinemas: banner, cinema lists, time pills */
-.demo-banner{padding:9px max(5vw,24px);background:#2a2214;border-bottom:1px solid #edb85e30;color:#e3cf9f;font-size:12px;line-height:1.5;text-align:center}
-.demo-banner b{color:var(--gold-light)}.demo-banner a{color:var(--gold);text-decoration:underline;text-underline-offset:3px}
 .page-title{font-size:clamp(36px,5vw,52px);letter-spacing:-2px;margin:10px 0 0}
 .filter-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 16px}
 .select-field{display:flex;align-items:center;gap:10px;font-size:12px;color:#aaa69c}
@@ -116,10 +114,9 @@
 .cinema-hero{padding:26px}.cinema-hero h1{font-size:clamp(30px,4.5vw,46px);letter-spacing:-1.6px;margin:12px 0 6px}.cinema-hero p{margin:0;color:#aaa79f;font-size:13px}
 .map-chip{padding:7px 11px;border:1px solid #edb85e44;border-radius:20px;background:#edb85e0b;color:var(--gold);font-size:11px}
 .seat-title p.seat-venue{margin-top:-4px}.seat-venue a{color:var(--gold)}
-.ticket-demo{padding:6px 9px;border-radius:20px;border:1px dashed #ef877c88;color:#f5b4aa;font-size:9px;letter-spacing:1px;font-weight:800}
 .ticket-top{flex-wrap:wrap}.ticket-wide{grid-column:1/-1}.ticket-address{font-size:11px;color:#99958a}
 @media(max-width:760px){.cinema-row{grid-template-columns:1fr}.time-pill{min-width:76px;padding:7px 9px;font-size:12px}}
-@media print{.demo-banner{display:none}.ticket-demo{color:#900;border-color:#900}}
+
 /* ---------------------------------------------------------------- Hall layouts: grid, sections, recliners, wheelchair seats */
 .seat-area{--seat-size:30px}
 .seat-grid{width:max-content;min-width:100%;display:flex;flex-direction:column;align-items:center;gap:7px;padding:0 6px}
@@ -164,3 +161,33 @@
 .switch input:checked+span{background:#c99a45}.switch input:checked+span:after{transform:translateX(20px);background:#fff}
 .switch input:focus-visible+span{outline:2px solid var(--gold-light);outline-offset:3px}.switch input:disabled+span{opacity:.5}
 @media(max-width:480px){.admin-search{flex-direction:column}.admin-actions{width:100%}.admin-actions .button{flex:1}}
+.release-tag{color:#e9c77e;font-weight:650}.payment-panel .countdown{margin:4px 0 18px}.payment-panel .booking-facts{justify-content:center;margin:0 0 18px}.payment-error{color:#ef9285;font-size:13px;margin:0 0 16px}.payment-secure{font-size:11px;color:#88857d;margin-top:14px}
+
+/* ---- Theatres & food: city picker, checkout F&B step, food on the ticket ---- */
+.city-picker{align-items:center;margin:0 0 18px}
+.city-picker small{color:var(--muted)}
+.checkout-steps{display:flex;gap:18px;list-style:none;margin:18px 0 6px;padding:0;font-size:12px;color:var(--muted)}
+.checkout-steps li.active,.checkout-steps li.active .link-button{color:var(--gold-light);font-weight:600}
+.checkout-steps li.done .link-button{color:#cbc6bb;text-decoration:underline}
+.food-step{margin-top:14px}
+.food-step .form-heading p{margin:6px 0 0;font-size:13px}
+.food-group h4{margin:18px 0 8px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--gold)}
+.food-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.food-item{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:14px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#ffffff04}
+.food-item.sold-out{opacity:.55}
+.food-text{display:grid;gap:3px}
+.food-text small{color:var(--muted);font-size:12px}
+.food-price{color:#e6e0d3;font-variant-numeric:tabular-nums}
+.qty-stepper{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.qty-stepper button{width:34px;height:34px;border:0;background:#ffffff08;color:#f4f1eb;font-size:18px;cursor:pointer}
+.qty-stepper button:disabled{opacity:.35;cursor:not-allowed}
+.qty-stepper button:focus-visible{outline:2px solid var(--gold);outline-offset:-2px}
+.qty-stepper output{min-width:30px;text-align:center;font-variant-numeric:tabular-nums}
+.food-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px;flex-wrap:wrap}
+.order-food-list{list-style:none;margin:4px 0 10px;padding:0;display:grid;gap:4px;font-size:12px;color:#b8b4aa}
+.order-food-list li,.ticket-food li{display:flex;justify-content:space-between;gap:10px}
+.ticket-food{margin:16px 0 4px;padding:14px 0 0;border-top:1px dashed var(--line)}
+.ticket-food small{color:var(--muted);letter-spacing:.06em;font-size:11px}
+.ticket-food ul{list-style:none;margin:8px 0;padding:0;display:grid;gap:4px}
+.ticket-food-totals{display:flex;gap:18px;color:var(--muted);font-size:12px}
+@media (max-width:560px){.food-item{grid-template-columns:1fr auto}.food-item .qty-stepper,.food-item .status-pill{grid-column:1/-1;justify-self:end}}

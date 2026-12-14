@@ -12,7 +12,7 @@ WHEN = datetime(2026, 10, 12, 14, 0, tzinfo=timezone.utc)          # 7:30 PM in 
 def test_normal_message_fits_one_sms():
     text = build_sms_text("BKA50LS9", "Dune: Part Two", WHEN, "Screen 2", ["F7", "F8"],
                           "http://localhost:5173/c/Ab3dEf7hJk")
-    assert "DEMO" in text and "BKA50LS9" in text
+    assert text.startswith("CineBook BKA50LS9:")
     assert "Pune" in text and "CineBook" in text
     assert text.endswith("/c/Ab3dEf7hJk")
     assert len(text) <= SMS_LIMIT
@@ -31,7 +31,7 @@ def test_long_cinema_and_movie_stay_within_160_characters():
     text = build_sms_text("BKABC123", "An Extremely Long Movie Name With Many Words" * 3, WHEN,
                           "Audi 1", ["G11", "G12", "G13"], "http://localhost:5173/c/Ab3dEf7hJk",
                           "PVR INOX Icon Pavilion Mall With An Extremely Long Cinema Name" * 2, "Shivajinagar")
-    assert len(text) <= 160 and "DEMO" in text and "Shivajinagar" in text and "PVR" in text
+    assert len(text) <= 160 and text.startswith("CineBook ") and "Shivajinagar" in text and "PVR" in text
     assert text.endswith("/c/Ab3dEf7hJk")
 
 

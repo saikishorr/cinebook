@@ -10,9 +10,25 @@ class Settings(BaseSettings):
     app_timezone: str = "Asia/Kolkata"
     cors_origins: str = "*"
     hold_seconds: int = 300
-    # "From" address on the demo emails saved in backend/outbox/.
+    # "From" address on the emails saved in backend/outbox/.
     sender_email: str = "cinebook@localhost"
     cancel_cutoff_minutes: int = 120
+    # Online payment (Razorpay). Keys come from Razorpay Dashboard > Account & Settings > API Keys.
+    # rzp_test_ keys take test payments, rzp_live_ keys real money. Keep the secrets out of git.
+    razorpay_key_id: str = ""
+    razorpay_key_secret: str = ""
+    razorpay_webhook_secret: str = ""      # optional: only needed for the webhook
+    # CineBook's built-in test payment page (no money moves). Super admins switch between it and
+    # Razorpay in the admin console; set false on a live site so it can never be switched on.
+    allow_test_payments: bool = True
+    # Address of this API as the customer's browser reaches it; Razorpay returns the customer here.
+    public_api_url: str = "http://localhost:8000"
+    # How long a booking keeps its seats while the customer pays.
+    payment_window_minutes: int = 15
+    # Upcoming films open for advance booking this many days before release.
+    advance_booking_days: int = 30
+    # Background clean-up: expire unpaid bookings, check payments, retry refunds. 0 = off (tests).
+    maintenance_interval_seconds: int = 60
     # Customer accounts: holding seats and paying need a signed-in customer (BookMyShow-style).
     require_login_for_booking: bool = True
     user_session_days: int = 30
@@ -39,7 +55,19 @@ class Settings(BaseSettings):
     def validate_limits(self):
         if self.cancel_cutoff_minutes < 0 or self.api_workers < 1:
             raise ValueError("CANCEL_CUTOFF_MINUTES must be nonnegative and API_WORKERS positive")
+        if not 2 <= self.payment_window_minutes <= 60:
+            raise ValueError("PAYMENT_WINDOW_MINUTES must be between 2 and 60")
+        if not 0 <= self.advance_booking_days <= 90:
+            raise ValueError("ADVANCE_BOOKING_DAYS must be between 0 and 90")
         return self
+
+    @property
+    def payments_configured(self) -> bool:
+        return bool(self.razorpay_key_id and self.razorpay_key_secret)
+
+    @property
+    def razorpay_environment(self) -> str:
+        return "live" if self.razorpay_key_id.startswith("rzp_live_") else "test"
 
     @field_validator("api_prefix")
     @classmethod

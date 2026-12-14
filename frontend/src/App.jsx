@@ -16,6 +16,7 @@ import Help from './pages/Help'
 import Admin from './pages/Admin'
 import SignIn from './pages/SignIn'
 import MyBookings from './pages/MyBookings'
+import TestPayment from './pages/TestPayment'
 
 export default function App() {
   return (
@@ -38,6 +39,7 @@ export default function App() {
           <Route path="/login" element={<SignIn />} />
           <Route path="/register" element={<SignIn mode="register" />} />
           <Route path="/my-bookings" element={<MyBookings />} />
+          <Route path="/test-payment/:txnid" element={<TestPayment />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </ErrorBoundary>

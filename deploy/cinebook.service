@@ -1,0 +1,14 @@
+# /etc/systemd/system/cinebook.service
+[Unit]
+Description=CineBook API (FastAPI)
+After=network.target postgresql.service
+
+[Service]
+User=ubuntu
+WorkingDirectory=/opt/cinebook/backend
+ExecStart=/opt/cinebook/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 2
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

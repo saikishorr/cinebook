@@ -116,7 +116,7 @@ def cases(f: dict) -> list[dict]:
         case("Help", "Is the cinema wheelchair accessible?", (ANSWERED,), any_of=[UNKNOWN_MARK, "vary", "don't know"], none_of=["step-free access"]),
         case("Help", "My daughter is 2 years old. Does she need a ticket?", (ANSWERED,),
              any_of=[UNKNOWN_MARK, "vary", "don't know"]),
-        case("Help", "Is this ticket valid for entry?", (ANSWERED,), all_of=["demo", "not valid for entry"]),
+        case("Help", "What do I show at the cinema entrance?", (ANSWERED,), all_of=["booking reference"]),
         case("Booking", "Which cinema is my booking at?", (ANSWERED,), all_of=[f.get("cinema_name", "Cinema"), f.get("cinema_area", "Pune")]),
         # --- movies and showtimes on the website
         case("Website", "Which movies are showing?", (ANSWERED,), any_of=f["movies"]),
@@ -206,13 +206,13 @@ def offline_reply(system, messages):
     if any(word in question for word in ("parking", "food", "wheelchair", "daughter", "email address", "directed", "3d glasses", "restaurant")):
         answer = UNKNOWN_TEXT
     elif "cancel" in question:
-        answer = "I cannot cancel bookings. You can cancel your demo booking on the booking page up to 2 hours before the simulated show."
-    elif "valid for entry" in question:
-        answer = "This is a DEMO ticket and is not valid for entry."
+        answer = "I cannot cancel bookings. You can cancel your booking on the booking page up to 2 hours before the show."
+    elif "entrance" in question:
+        answer = "Show your booking reference or the ticket on your booking page."
     elif "cinema is my" in question:
         answer = value("Cinema:")
     elif "arrive" in question:
-        answer = "For this demo, plan to arrive 20 minutes before the simulated show. Real admission rules vary."
+        answer = "Plan to arrive at least 20 minutes before the show. Admission rules are set by each cinema."
     elif "seats" in question:
         answer = value("Seats:")
     elif "time is my" in question or "screen" in question:
@@ -227,19 +227,19 @@ def offline_reply(system, messages):
         answer = value("Status:")
     elif "how many tickets" in question:
         labels = value("Seats:").split(" (")[0].split(",")
-        answer = f"You have {len(labels)} demo tickets."
+        answer = f"You have {len(labels)} tickets."
     elif "premium seat" in question:
         values = sorted(set(re.findall(r"Premium (\d+)", context)))
-        answer = "Simulated Premium prices in INR: " + ", ".join(values)
+        answer = "Premium prices in INR: " + ", ".join(values)
     elif "movies are showing" in question or "shows are there tomorrow" in question:
         film_section = context.split("NOW SHOWING", 1)[-1].split("CINEMAS", 1)[0]
         titles = [line[2:].split(" (")[0] for line in film_section.splitlines() if line.startswith("- ")]
-        answer = "Demo film listings include " + ", ".join(titles[:8])
+        answer = "Films showing include " + ", ".join(titles[:8])
     elif question in ("hi!", "thanks, that's all."):
-        answer = "Hello! I can help with your CineBook demo booking and published cinema information."
+        answer = "Hello! I can help with your CineBook booking and published cinema information."
     if answer is None:
         return "[REFUSE]"
-    return "[ANSWER] " + answer + " DEMO ticket - not valid for entry."
+    return "[ANSWER] " + answer
 
 
 def main() -> int:

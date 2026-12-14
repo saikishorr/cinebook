@@ -1,0 +1,10 @@
+BEGIN;
+DROP INDEX IF EXISTS idx_seat_holds_user;
+ALTER TABLE seat_holds DROP COLUMN IF EXISTS user_id;
+DROP TABLE IF EXISTS payments;
+DROP INDEX IF EXISTS idx_bookings_pending;
+ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_refund_status_check;
+ALTER TABLE bookings DROP COLUMN IF EXISTS refund_status;
+ALTER TABLE bookings DROP COLUMN IF EXISTS seat_snapshot;
+ALTER TABLE bookings DROP COLUMN IF EXISTS payment_expires_at;
+COMMIT;

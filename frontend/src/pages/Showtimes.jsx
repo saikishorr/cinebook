@@ -8,6 +8,7 @@ import LoadingState from '../components/LoadingState'
 import Poster from '../components/Poster'
 import ShowtimeButton from '../components/ShowtimeButton'
 import Shell from '../components/Shell'
+import { releaseInfo } from '../utils/format'
 import { useDocumentTitle } from '../utils/hooks'
 
 const ALL_AREAS = ''
@@ -84,6 +85,7 @@ export default function Showtimes() {
   const cinemas = useMemo(() => byCinema(shows), [shows])
   const areas = useMemo(() => [...new Set(cinemas.map(cinema => cinema.area))].sort(), [cinemas])
   const visible = area ? cinemas.filter(cinema => cinema.area === area) : cinemas
+  const release = releaseInfo(movie)
 
   return (
     <Shell>
@@ -96,7 +98,7 @@ export default function Showtimes() {
                    style={movie.backdrop_url ? { '--backdrop': `url("${movie.backdrop_url}")` } : undefined}>
             <Poster movie={movie} large />
             <div className="detail-copy">
-              <span className="eyebrow">NOW SHOWING IN PUNE</span>
+              <span className="eyebrow">{release.upcoming ? `COMING SOON · ${release.label.toUpperCase()}` : 'NOW SHOWING IN PUNE'}</span>
               <h1>{movie.title}</h1>
               <div className="detail-meta">
                 {[movie.language, movie.certificate, movie.duration_minutes && `${movie.duration_minutes} min`, ...(movie.genres || [])]
@@ -110,11 +112,16 @@ export default function Showtimes() {
           </section>
 
           <div className="section-heading show-heading">
-            <div><span className="eyebrow">MAKE IT A MOVIE NIGHT</span><h2>Choose a cinema and showtime</h2></div>
+            <div><span className="eyebrow">{release.upcoming ? 'ADVANCE BOOKING' : 'MAKE IT A MOVIE NIGHT'}</span><h2>Choose a cinema and showtime</h2></div>
             {movie.cinemas_count > 0 && <span className="muted">Playing at {movie.cinemas_count} Pune cinemas</span>}
           </div>
 
-          {days.length === 0 ? <EmptyState>No upcoming shows are scheduled for this movie.</EmptyState> : (
+          {days.length === 0 ? (
+            <EmptyState title={release.upcoming ? 'Advance booking opens soon' : undefined}>
+              {release.upcoming ? `${release.label}. Shows will appear here as soon as advance booking opens.`
+                : 'No upcoming shows are scheduled for this movie.'}
+            </EmptyState>
+          ) : (
             <>
               <DayTabs days={days} value={day} onChange={chooseDay} />
               {areas.length > 1 && (

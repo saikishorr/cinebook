@@ -48,7 +48,7 @@ export default function Header() {
                 <div className="account-who"><strong>{user.full_name}</strong><small>{user.email}</small></div>
                 <Link role="menuitem" to="/my-bookings" onClick={() => setOpen(false)}>My bookings</Link>
                 <Link role="menuitem" to="/booking" onClick={() => setOpen(false)}>Find a booking</Link>
-                <Link role="menuitem" to="/demo-phone" onClick={() => setOpen(false)}>Demo Phone</Link>
+                <Link role="menuitem" to="/demo-phone" onClick={() => setOpen(false)}>SMS inbox</Link>
                 <button type="button" role="menuitem" onClick={handleSignOut}>Sign out</button>
               </div>
             )}

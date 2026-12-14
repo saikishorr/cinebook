@@ -7,20 +7,20 @@ from psycopg import Connection
 from app.cinema_queries import day_bounds, local_show_rows, show_select
 from app.config import settings
 from app.db import get_connection
-from app.models import Cinema, ShowSummary
+from app.models import Cinema, CityCount, ShowSummary
 
 router = APIRouter(prefix="/cinemas", tags=["cinemas"])
-_SELECT = """SELECT ci.id, ci.name, ci.chain, ci.area, ci.address, ci.latitude, ci.longitude, ci.location_precision,
+_SELECT = """SELECT ci.id, ci.name, ci.chain, ci.area, ci.city, ci.address, ci.latitude, ci.longitude, ci.location_precision,
                     count(sc.id) AS screens_count,
                     COALESCE(array_agg(DISTINCT sc.format ORDER BY sc.format) FILTER (WHERE sc.id IS NOT NULL), '{}') AS formats
              FROM cinemas ci LEFT JOIN screens sc ON sc.cinema_id = ci.id"""
 
 
 @router.get("", response_model=list[Cinema])
-def list_cinemas(area: str | None = None, chain: str | None = None, movie_id: int | None = None,
+def list_cinemas(area: str | None = None, chain: str | None = None, city: str | None = None, movie_id: int | None = None,
                  show_date: date | None = Query(default=None, alias="date"), connection: Connection = Depends(get_connection)):
     where, params = ["ci.is_active"], []
-    for column, value in (("area", area), ("chain", chain)):
+    for column, value in (("area", area), ("chain", chain), ("city", city)):
         if value is not None:
             where.append(f"lower(ci.{column}) = lower(%s)")
             params.append(value)
@@ -36,6 +36,15 @@ def list_cinemas(area: str | None = None, chain: str | None = None, movie_id: in
                          JOIN movies m ON m.id = s.movie_id WHERE screen.cinema_id = ci.id AND """ + " AND ".join(terms) + ")")
     with connection.cursor() as cursor:
         cursor.execute(_SELECT + " WHERE " + " AND ".join(where) + ' GROUP BY ci.id ORDER BY ci.name COLLATE "C", ci.id', params)
+        return cursor.fetchall()
+
+
+@router.get("/cities", response_model=list[CityCount])
+def cinema_cities(connection: Connection = Depends(get_connection)):
+    """Cities with at least one theatre on CineBook: the first step of the booking flow."""
+    with connection.cursor() as cursor:
+        cursor.execute("""SELECT city, count(*) AS cinemas_count FROM cinemas WHERE is_active
+                          GROUP BY city ORDER BY count(*) DESC, city""")
         return cursor.fetchall()
 
 

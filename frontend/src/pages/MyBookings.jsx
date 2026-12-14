@@ -51,11 +51,11 @@ export default function MyBookings() {
   if (!user) return <Navigate to="/login?next=/my-bookings" replace />
 
   async function cancel(booking) {
-    if (!window.confirm(`Cancel booking ${booking.booking_ref} for ${booking.movie_title}? You will get a full (simulated) refund.`)) return
+    if (!window.confirm(`Cancel booking ${booking.booking_ref} for ${booking.movie_title}? The full amount will be refunded to your original payment method.`)) return
     setBusyRef(booking.booking_ref)
     try {
       await cancelMyBooking(booking.booking_ref)
-      setToast(`Booking ${booking.booking_ref} cancelled. Refund issued.`)
+      setToast(`Booking ${booking.booking_ref} cancelled. Your refund has been started.`)
       load()
     } catch (requestError) {
       setToast(requestError.message)
@@ -76,7 +76,9 @@ export default function MyBookings() {
         <p>{formatDate(booking.start_time)} · {formatTime(booking.start_time)} · {booking.cinema_name}, {booking.cinema_area}</p>
         <p className="muted">{booking.screen_name} · Seats {booking.seats.join(', ') || '—'} · {money(booking.total_amount)}</p>
         <div className="my-booking-actions">
-          <Link className="button print-button" to={`/booking/${booking.booking_ref}`}>View ticket</Link>
+          {booking.status === 'PENDING'
+            ? <Link className="button primary" to={`/booking/${booking.booking_ref}`}>Complete payment</Link>
+            : <Link className="button print-button" to={`/booking/${booking.booking_ref}`}>View ticket</Link>}
           {booking.cancellable && (
             <button type="button" className="button danger-button" disabled={busyRef === booking.booking_ref} onClick={() => cancel(booking)}>
               {busyRef === booking.booking_ref ? 'Cancelling…' : 'Cancel booking'}

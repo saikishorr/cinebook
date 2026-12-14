@@ -1,6 +1,6 @@
 """Staff roles and what each may do. One table, used by the API and sent to the admin website.
 
-SUPER_ADMIN  runs the system: everything, including staff accounts and the audit log.
+SUPER_ADMIN  runs the system: everything, including staff accounts, the audit log and the payment mode.
 MANAGER      runs the cinemas: films, cinemas, shows, customer blocking, plus everything SUPPORT can do.
 SUPPORT      helps customers: sees the dashboard, bookings and customers, and can cancel and refund a booking.
 """
@@ -8,7 +8,7 @@ ROLES = ("SUPER_ADMIN", "MANAGER", "SUPPORT")
 
 _SUPPORT = {"dashboard.view", "bookings.view", "bookings.cancel", "customers.view"}
 _MANAGER = _SUPPORT | {"films.manage", "cinemas.manage", "shows.manage", "customers.block"}
-_SUPER_ADMIN = _MANAGER | {"staff.manage", "audit.view"}
+_SUPER_ADMIN = _MANAGER | {"staff.manage", "audit.view", "settings.manage"}
 
 PERMISSIONS: dict[str, frozenset[str]] = {
     "SUPPORT": frozenset(_SUPPORT),

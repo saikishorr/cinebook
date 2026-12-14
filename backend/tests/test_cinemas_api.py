@@ -159,5 +159,25 @@ def test_009_legacy_booking_survives(isolated_schema):
     booking = _booking_details("LEGACY", conn)
     assert booking["cinema_name"] == "CineBook Demo Cinema" and booking["movie_title"] == "Legacy"
     assert booking["full_name"] == "Legacy Person"
-    assert not conn.execute("SELECT is_active FROM cinemas").fetchone()["is_active"]
+    # 018: a customer holds a ticket for a future show there, so the default theatre is switched on
+    # (otherwise the show would vanish from the site).
+    assert conn.execute("SELECT is_active FROM cinemas").fetchone()["is_active"]
     conn.row_factory = tuple_row
+
+
+def test_018_default_theatre_stays_hidden_without_live_tickets(isolated_schema):
+    conn = isolated_schema
+    root = Path(__file__).resolve().parents[2]
+    conn.execute((root / "db/schema.sql").read_text().split("-- 009_cinemas")[0])
+    screen = conn.execute("INSERT INTO screens (name,total_rows,seats_per_row) VALUES ('Screen 1',8,12) RETURNING id").fetchone()[0]
+    movie = conn.execute("INSERT INTO movies (title,duration_minutes,language,certificate) VALUES ('Old',120,'Hindi','U') RETURNING id").fetchone()[0]
+    show = conn.execute("INSERT INTO shows (movie_id,screen_id,start_time,regular_price,premium_price) VALUES (%s,%s,now()-interval '1 day',200,300) RETURNING id", (movie,screen)).fetchone()[0]
+    conn.execute("INSERT INTO shows (movie_id,screen_id,start_time,regular_price,premium_price) VALUES (%s,%s,now()+interval '1 day',200,300)", (movie,screen))
+    customer = conn.execute("INSERT INTO customers (full_name,email) VALUES ('Past Person','past@example.com') RETURNING id").fetchone()[0]
+    conn.execute("INSERT INTO bookings (booking_ref,customer_id,show_id,status,total_amount) VALUES ('PAST01',%s,%s,'CONFIRMED',200)", (customer,show))
+    for later in sorted((root / "db/migrations").glob("0[01][0-9]_*.sql")):
+        if not later.stem.endswith("_down") and later.stem >= "009":
+            conn.execute(later.read_text())
+    # Only a past booking and an unbooked future show: the demo theatre stays hidden.
+    assert conn.execute("SELECT is_active FROM cinemas").fetchone() == (False,)
+    assert conn.execute("SELECT count(*) FROM bookings WHERE booking_ref = 'PAST01'").fetchone() == (1,)

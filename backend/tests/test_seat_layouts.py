@@ -122,7 +122,43 @@ def test_relayout_skips_bookings_and_live_holds_uses_override(isolated_schema,tm
     assert conn.execute("SELECT layout_name FROM screens WHERE id=%s", (screens[2],)).fetchone()[0].endswith('/Audi 3')
 
 
-def test_recliner_local_flow_geometry_sections_prices_email_sms(client,show,database_url,monkeypatch,tmp_path):
+@pytest.fixture
+def large_show(database_url):
+    """Its own theatre, a screen built from the multiplex-large template and one show: no dependence on
+    whichever layouts the developer's database happens to have imported."""
+    import secrets
+    tag = secrets.token_hex(4)
+    layout = load_layout(LAYOUT_ROOT / "multiplex-large.json")
+    seats = build_seats(layout)
+    with psycopg.connect(database_url, autocommit=True, row_factory=dict_row) as conn:
+        cinema = conn.execute("""INSERT INTO cinemas (source_key,name,chain,area,city,latitude,longitude,is_active)
+                                 VALUES (%s,%s,'Test','Test Area','Pune',18.5,73.8,TRUE) RETURNING id""",
+                              (f"test:{tag}", f"Layout Test {tag}")).fetchone()["id"]
+        screen = conn.execute("""INSERT INTO screens (cinema_id,name,total_rows,seats_per_row,layout_name)
+                                 VALUES (%s,'Audi 1',15,28,'multiplex-large') RETURNING id""", (cinema,)).fetchone()["id"]
+        with conn.cursor() as cursor:
+            cursor.executemany("""INSERT INTO seats (screen_id,row_label,seat_number,seat_type,row_index,col,accessible)
+                                  VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                               [(screen, x["row_label"], x["seat_number"], x["seat_type"], x["row_index"], x["col"],
+                                 x["accessible"]) for x in seats])
+        movie = conn.execute("SELECT id FROM movies WHERE is_active ORDER BY id LIMIT 1").fetchone()["id"]
+        show_id = conn.execute("""INSERT INTO shows (movie_id,screen_id,start_time,regular_price,premium_price)
+                                  VALUES (%s,%s,now() + interval '3 days',200,350) RETURNING id""", (movie, screen)).fetchone()["id"]
+        data = {"id": show_id, "email": f"layout-{tag}@example.com"}
+        try:
+            yield data
+        finally:
+            conn.execute("DELETE FROM seat_holds WHERE show_id = %s", (show_id,))
+            conn.execute("DELETE FROM bookings WHERE show_id = %s", (show_id,))
+            conn.execute("DELETE FROM customers WHERE email = %s", (data["email"],))
+            conn.execute("DELETE FROM shows WHERE id = %s", (show_id,))
+            conn.execute("DELETE FROM seats WHERE screen_id = %s", (screen,))
+            conn.execute("DELETE FROM screens WHERE id = %s", (screen,))
+            conn.execute("DELETE FROM cinemas WHERE id = %s", (cinema,))
+
+
+def test_recliner_local_flow_geometry_sections_prices_email_sms(client,large_show,database_url,monkeypatch,tmp_path):
+    show = large_show
     monkeypatch.setattr(email,'OUTBOX',tmp_path)
     seatmap = client.get(f"/shows/{show['id']}/seats").json()
     assert seatmap['layout_name'] == 'multiplex-large' and seatmap['grid'] == {'rows':15,'cols':28}

@@ -1,0 +1,43 @@
+# Audit remediation & Gmail SMTP — progress
+
+Next step: Stage 2 — seed shows for seeded theatres; SMS always carries the grand total.
+
+Resume with: `continue — read PROGRESS_REMEDIATION.md and resume from "Next step".`
+Tests run against an isolated DB only (`cinebook_test`, built from db/schema.sql + db/seed.sql). Never against `moviebooking`.
+
+## Pre-checks (done)
+- [x] Real `moviebooking` DB checked read-only: 0 seat/screen mismatches, 0 show mismatches, 0 food_amount mismatches, 0 cross-theatre items, 0 overlaps. Demo theatre: inactive, 0 future shows.
+
+## Stage 1 — Database integrity (P0/P1)
+- [x] Film duration change re-checks overlaps (trigger on movies); TMDB re-import returns 409 instead of 500
+- [x] booking_seats: seat must be on the show's screen; show must equal booking's show (composite FK + trigger)
+- [x] booking_items trigger on INSERT and UPDATE; unit_price = menu price at insert; price/name immutable after
+- [x] bookings.food_amount = sum(booking_items) (deferred constraint trigger)
+- [x] Default theatre visibility rule
+- [x] Tests for all of the above
+  - Done: db/migrations/018_integrity(.sql,_down.sql), schema.sql mirror, admin.py (409), scripts/import_tmdb.py (keeps old runtime), bookings.py, tests/test_integrity.py (6 new). test_cinemas_api legacy test updated to the new visibility rule + new hidden case. 207 backend + 19 worker pass.
+
+## Stage 2 — Seed, SMS, test fixtures
+- [ ] seed.sql: shows for both seeded theatres
+- [ ] SMS always includes grand total
+- [x] test_seat_layouts creates its own layout fixture
+
+## Stage 3 — Theatre-scoped admin permissions
+- [ ] admin_user_cinemas; enforce on screens/menu/shows/cinema edit/show cancel; staff UI
+
+## Stage 4 — Email platform
+- [ ] email_messages outbox table (dedupe key, status, attempts, next_attempt_at, provider message id)
+- [ ] Provider abstraction: outbox(file/demo), smtp (Gmail STARTTLS), ses stub
+- [ ] HTML + text templates (10 kinds), QR code on booking confirmation
+- [ ] Wire events: confirmation, payment receipt, cancellation, refund, show cancellation, reminders, welcome, OTP verify, password reset, admin alerts
+- [ ] Worker: async delivery in maintenance loop, retries/backoff, timeout, failure logging
+- [ ] Admin: dashboard, retry/resend, SMTP connection test, test email, masking
+- [ ] Real Gmail delivery verified
+
+## Stage 5 — Admin usability (P2)
+- [ ] Screen edit/deactivate; menu soft delete; seat layout edits that keep seat ids
+
+## Stage 6 — Verification & docs
+- [ ] Full test suite + probes + browser walkthrough
+- [ ] Docs: ER diagram, API, README, .env.example, EC2/Gmail notes
+- [ ] Final report

@@ -181,7 +181,14 @@ def save(database_url: str, films: list[dict]) -> None:
         for film in films:
             values = {k: v for k, v in film.items() if not k.startswith("_")}
             if values["tmdb_id"] is not None:
-                connection.execute(UPSERT, values)
+                try:
+                    with connection.transaction():
+                        connection.execute(UPSERT, values)
+                except psycopg.errors.ExclusionViolation as error:
+                    # The new running time would make a scheduled show overlap the next one on its screen:
+                    # keep the old running time for this film and say so, instead of aborting the import.
+                    print(f"  ! {values['title']}: kept the old running time ({error.diag.message_primary})")
+                    connection.execute(UPSERT.replace("duration_minutes = EXCLUDED.duration_minutes,", ""), values)
                 keep_ids.append(connection.execute("SELECT id FROM movies WHERE tmdb_id = %s",
                                                    (values["tmdb_id"],)).fetchone()[0])
                 continue

@@ -156,10 +156,15 @@ def create_booking(request: CreateBookingRequest, connection: Connection = Depen
                                        (booking_id, hold["show_id"], seat["id"], price))
                     # Same transaction: if anything above fails, no food order is left behind.
                     save_food(cursor, booking_id, food_order)
+                    # Run the commit-time total check now, inside this error handling (food_amount = food lines).
+                    cursor.execute("SET CONSTRAINTS bookings_food_total, booking_items_food_total IMMEDIATE")
             break
         except CheckViolation as error:
-            # The database's own menu check (another theatre's item, or out of stock since we read it).
+            # The database's own checks: a food item from another theatre, out of stock or repriced since
+            # we read it, or (never expected) a seat that is not on the show's screen.
             _release_claim(request.hold_id, booking_ref)
+            if getattr(error.diag, "constraint_name", None) == "booking_seats_same_screen":
+                raise HTTPException(status_code=409, detail="Your hold has expired") from error
             raise HTTPException(status_code=409, detail="One of the food items can no longer be ordered") from error
         except UniqueViolation as error:
             constraint = getattr(error.diag, "constraint_name", None)

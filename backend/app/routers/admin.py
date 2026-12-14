@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from psycopg import Connection
+from psycopg.errors import ExclusionViolation
 from pydantic import BaseModel, Field
 
 from app import tmdb
@@ -225,5 +226,10 @@ def add_movie(body: AddMovie, admin=Depends(require_permission("films.manage")),
     except ValueError as error:
         connection.rollback()
         raise HTTPException(status_code=409, detail=str(error)) from None
+    except ExclusionViolation as error:
+        # A longer running time from TMDB would make an already scheduled show overlap the next one.
+        connection.rollback()
+        raise HTTPException(status_code=409, detail=f"Cannot update the running time: "
+                            f"{error.diag.message_primary}. Cancel or move the clashing show first.") from None
     logger.info("Admin movie added username=%r movie_id=%s", admin["username"], movie_id)
     return _movie(connection, movie_id)

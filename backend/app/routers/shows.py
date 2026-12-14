@@ -56,7 +56,7 @@ def get_show_seats(show_id: int, connection: Connection = Depends(get_connection
                                      JOIN bookings AS b ON b.id = bs.booking_id
                                      WHERE bs.show_id = s.id AND bs.seat_id = seat.id
                                        AND b.status IN ('PENDING', 'CONFIRMED')
-                                 ) THEN 'BOOKED' ELSE 'AVAILABLE' END AS status
+                                 ) THEN 'BOOKED' WHEN seat.is_blocked THEN 'BLOCKED' ELSE 'AVAILABLE' END AS status
                           FROM seats AS seat JOIN shows s ON s.screen_id = seat.screen_id WHERE s.id = %s
                           ORDER BY seat.row_index NULLS LAST, seat.row_label, seat.seat_number""", (show_id,))
         seats = cursor.fetchall()

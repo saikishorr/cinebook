@@ -1,6 +1,6 @@
 # Audit remediation & Gmail SMTP — progress
 
-Next step: Stage 5 — screen edit/deactivate, menu soft delete, seat layout edits (migration 021).
+Next step: Stage 6 — browser walkthrough (customer + admin), then docs (ER, API, README, .env.example, EMAIL.md, EC2), final report.
 
 Resume with: `continue — read PROGRESS_REMEDIATION.md and resume from "Next step".`
 Tests run against an isolated DB only (`cinebook_test`, built from db/schema.sql + db/seed.sql). Never against `moviebooking`.
@@ -36,7 +36,7 @@ Tests run against an isolated DB only (`cinebook_test`, built from db/schema.sql
 - [x] Real Gmail delivery verified (cinebook_test DB): valid login OK; wrong password refused (Gmail hangs up, reported as sign-in failure, password not echoed); 5 emails SENT/ACCEPTED by smtp.gmail.com 250; IMAP: all 5 in INBOX, 0 in Spam
 
 ## Stage 5 — Admin usability (P2)
-- [ ] Screen edit/deactivate; menu soft delete; seat layout edits that keep seat ids
+- [x] Screen edit/close/reopen, seat category + out-of-service (by id or label), add rows, menu soft delete/restore (migration 021, VenueTools.jsx, tests/test_venue_admin.py 4). Seed ON CONFLICT updated for the partial unique index.
 
 ## Stage 6 — Verification & docs
 - [ ] Full test suite + probes + browser walkthrough

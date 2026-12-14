@@ -124,7 +124,7 @@ CROSS JOIN (VALUES
     ('Movie Combo',               'COMBO',    399.00, 'Large salted popcorn + 2 drinks')
 ) AS v(name, category, price, description)
 WHERE c.source_key IN ('seed:cinebook-pune-central', 'seed:cinebook-mumbai-andheri')
-ON CONFLICT (cinema_id, lower(name)) DO NOTHING;
+ON CONFLICT (cinema_id, lower(name)) WHERE deleted_at IS NULL DO NOTHING;
 -- One item out of stock in Pune, so the "cannot order out-of-stock items" rule can be tried at once.
 UPDATE menu_items SET is_available = FALSE
 WHERE name = 'Chocolate Brownie'
@@ -143,7 +143,7 @@ CROSS JOIN (VALUES
     ('Movie Combo',              'COMBO',    399.00, 'Large salted popcorn + 2 drinks')
 ) AS v(name, category, price, description)
 WHERE NOT EXISTS (SELECT 1 FROM menu_items m WHERE m.cinema_id = c.id)
-ON CONFLICT (cinema_id, lower(name)) DO NOTHING;
+ON CONFLICT (cinema_id, lower(name)) WHERE deleted_at IS NULL DO NOTHING;
 
 -- Shows for the two seeded theatres, so a fresh database can be booked end to end straight away:
 -- four shows a day on every seeded screen for the next seven days, rotating through the active, released

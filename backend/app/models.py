@@ -54,7 +54,7 @@ class SeatInShow(BaseModel):
     col: int | None
     accessible: bool
     price: Decimal
-    status: Literal["AVAILABLE", "HELD", "BOOKED"]
+    status: Literal["AVAILABLE", "HELD", "BOOKED", "BLOCKED"]      # BLOCKED: seat out of service
 
 class SeatGrid(BaseModel):
     rows: int

@@ -191,3 +191,5 @@
 .ticket-food ul{list-style:none;margin:8px 0;padding:0;display:grid;gap:4px}
 .ticket-food-totals{display:flex;gap:18px;color:var(--muted);font-size:12px}
 @media (max-width:560px){.food-item{grid-template-columns:1fr auto}.food-item .qty-stepper,.food-item .status-pill{grid-column:1/-1;justify-self:end}}
+
+.seat.blocked{opacity:.25;cursor:not-allowed;background:repeating-linear-gradient(45deg,#444 0 3px,transparent 3px 6px)}

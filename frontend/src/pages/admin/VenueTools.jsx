@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   adminAddMenuItem, adminCreateCinema, adminCreateScreen, adminCreateShow, adminMenu, adminSchedulableFilms,
-  adminScreens, adminUpdateCinema, adminUpdateMenuItem,
+  adminAddRows, adminRemoveMenuItem, adminScreens, adminUpdateCinema, adminUpdateMenuItem, adminUpdateScreen, adminUpdateSeats,
 } from '../../api'
 import { CATEGORY_LABELS } from '../../utils/menu'
 import { money } from '../../utils/format'
@@ -117,22 +117,76 @@ export function ScreensPanel({ cinema, canManage, notify, onChanged }) {
     }
   }
 
+  // Screen changes keep every seat id, so past bookings never change. Each asks before acting.
+  async function act(screen, action, message) {
+    setBusy(true)
+    try {
+      const saved = await action()
+      setScreens(current => current.map(row => (row.id === saved.id ? saved : row)))
+      notify(message(saved))
+      onChanged()
+    } catch (requestError) {
+      notify(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function rename(screen) {
+    const name = window.prompt('New name for this screen', screen.name)
+    if (name && name.trim() && name.trim() !== screen.name) {
+      act(screen, () => adminUpdateScreen(screen.id, { name: name.trim() }), saved => `Renamed to ${saved.name}.`)
+    }
+  }
+
+  function toggleOpen(screen) {
+    const closing = screen.is_active !== false
+    if (closing && !window.confirm(`Close ${screen.name}? Its unbooked upcoming shows are cancelled. Shows with bookings must be cancelled first.`)) return
+    act(screen, () => adminUpdateScreen(screen.id, { is_active: !closing }), saved => `${saved.name} is ${saved.is_active ? 'open again' : 'closed'}.`)
+  }
+
+  function seats(screen) {
+    const labels = window.prompt('Which seats? Seat labels or whole rows, comma-separated (e.g. A1, A2, C)')
+    if (!labels || !labels.trim()) return
+    const choice = window.prompt('What to do? Type one of: block, unblock, regular, premium, recliner', 'block')
+    const changes = { block: { is_blocked: true }, unblock: { is_blocked: false }, regular: { seat_type: 'REGULAR' },
+      premium: { seat_type: 'PREMIUM' }, recliner: { seat_type: 'RECLINER' } }[(choice || '').trim().toLowerCase()]
+    if (!changes) return choice && notify('Choose block, unblock, regular, premium or recliner.')
+    act(screen, () => adminUpdateSeats(screen.id, { labels: labels.split(',').map(x => x.trim()).filter(Boolean), ...changes }),
+      saved => `${saved.name} updated: ${saved.blocked_seats} seat(s) out of service.`)
+  }
+
+  function addRow(screen) {
+    const kind = window.prompt('Add one row at the back. Seat category: regular, premium or recliner', 'regular')
+    const type = { regular: 'REGULAR', premium: 'PREMIUM', recliner: 'RECLINER' }[(kind || '').trim().toLowerCase()]
+    if (type) act(screen, () => adminAddRows(screen.id, 1, type), saved => `${saved.name} now has ${saved.total_rows} rows.`)
+  }
+
   const classic = form.rows - form.premium_rows - form.recliner_rows
   return (
     <>
       {!screens ? <p className="muted">Loading screens…</p> : screens.length === 0 ? <p className="muted">No screens yet.</p> : (
         <div className="table-wrap">
           <table className="admin-table compact">
-            <thead><tr><th>Screen</th><th>Format</th><th>Layout</th><th>Seats by category</th><th>Upcoming shows</th></tr></thead>
+            <thead><tr><th>Screen</th><th>Format</th><th>Layout</th><th>Seats by category</th><th>Upcoming shows</th>{canManage && <th />}</tr></thead>
             <tbody>
               {screens.map(screen => (
-                <tr key={screen.id}>
-                  <td>{screen.name}</td>
+                <tr key={screen.id} className={screen.is_active === false ? 'muted-row' : ''}>
+                  <td>{screen.name}{screen.is_active === false && <small>Closed</small>}{screen.blocked_seats > 0 && <small>{screen.blocked_seats} seat(s) out of service</small>}</td>
                   <td>{screen.format}</td>
                   <td>{screen.total_rows} rows × {screen.seats_per_row}</td>
                   <td>{[['R', screen.regular_seats], ['P', screen.premium_seats], ['L', screen.recliner_seats]]
                     .filter(([, count]) => count).map(([code, count]) => `${screen.section_names[code]} ${count}`).join(' · ')}</td>
                   <td>{screen.upcoming_shows}</td>
+                  {canManage && (
+                    <td className="row-actions">
+                      <button type="button" className="link-button" disabled={busy} onClick={() => rename(screen)}>Rename</button>
+                      <button type="button" className="link-button" disabled={busy} onClick={() => seats(screen)}>Seats…</button>
+                      <button type="button" className="link-button" disabled={busy} onClick={() => addRow(screen)}>Add row</button>
+                      <button type="button" className={`link-button ${screen.is_active === false ? '' : 'danger-link'}`} disabled={busy}
+                              onClick={() => toggleOpen(screen)}>{screen.is_active === false ? 'Reopen' : 'Close'}</button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -258,6 +312,20 @@ export function MenuPanel({ cinema, canManage, notify }) {
     change(item, { price: value.trim() }, saved => `${saved.name} now costs ${money(saved.price)}.`)
   }
 
+  async function remove(item) {
+    if (!window.confirm(`Remove ${item.name} from the menu? Past bookings keep it.`)) return
+    setBusyId(item.id)
+    try {
+      await adminRemoveMenuItem(item.id)
+      setItems(current => current.filter(row => row.id !== item.id))
+      notify(`${item.name} removed from the menu.`)
+    } catch (requestError) {
+      notify(requestError.message)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   async function add(event) {
     event.preventDefault()
     setBusyId('new')
@@ -294,6 +362,7 @@ export function MenuPanel({ cinema, canManage, notify }) {
                                 saved => `${saved.name} is ${saved.is_available ? 'back in stock' : 'marked out of stock'}.`)}>
                         {item.is_available ? 'Mark out of stock' : 'Back in stock'}
                       </button>
+                      <button type="button" className="link-button danger-link" disabled={busyId === item.id} onClick={() => remove(item)}>Remove</button>
                     </td>
                   )}
                 </tr>

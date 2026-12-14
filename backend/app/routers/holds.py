@@ -56,11 +56,11 @@ def create_seat_hold(show_id: int, request: CreateHoldRequest, http_request: Req
         if show["release_date"] and show["start_time"].astimezone(ZoneInfo(settings.app_timezone)).date() < show["release_date"]:
             raise HTTPException(status_code=409, detail="This film has not been released on that date")
         cursor.execute("""SELECT id, row_label, seat_number, seat_type FROM seats
-                          WHERE screen_id = %s AND id = ANY(%s) ORDER BY row_label, seat_number""",
+                          WHERE screen_id = %s AND id = ANY(%s) AND NOT is_blocked ORDER BY row_label, seat_number""",
                        (show["screen_id"], request.seat_ids))
         seat_rows = cursor.fetchall()
         if len(seat_rows) != len(request.seat_ids):
-            raise HTTPException(status_code=400, detail="One or more seats do not belong to this show's screen")
+            raise HTTPException(status_code=400, detail="One or more seats are not on this show's screen or are out of service")
         cursor.execute("""SELECT COUNT(*) AS count FROM booking_seats AS bs JOIN bookings AS b ON b.id = bs.booking_id
                           WHERE bs.show_id = %s AND bs.seat_id = ANY(%s) AND b.status IN ('PENDING', 'CONFIRMED')""",
                        (show_id, request.seat_ids))

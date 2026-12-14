@@ -122,7 +122,7 @@ def schedule_shows(connection, days=8, now=None, app_timezone=None, movie_ids=No
         cursor.execute("""SELECT sc.id, sc.cinema_id, sc.format, sc.layout_name, ci.chain,
                           EXISTS (SELECT 1 FROM seats st WHERE st.screen_id=sc.id AND st.seat_type='RECLINER') AS has_recliners,
                           count(*) OVER (PARTITION BY ci.id) AS screens_count
-                          FROM screens sc JOIN cinemas ci ON ci.id=sc.cinema_id WHERE ci.is_active ORDER BY sc.id""")
+                          FROM screens sc JOIN cinemas ci ON ci.id=sc.cinema_id WHERE ci.is_active AND sc.is_active ORDER BY sc.id""")
         screens = cursor.fetchall()
         weeks = sorted({week_start(today+timedelta(days=d)) for d in range(days)})
         previous = {} if rebuild else observed_plan(

@@ -15,7 +15,7 @@ CATEGORY_ORDER = "array_position(ARRAY['COMBO','POPCORN','SNACK','BEVERAGE','DES
 
 
 def menu_for_cinema(cursor, cinema_id: int, available_only: bool = False) -> list[dict]:
-    cursor.execute(f"""SELECT {MENU_COLUMNS} FROM menu_items WHERE cinema_id = %s
+    cursor.execute(f"""SELECT {MENU_COLUMNS} FROM menu_items WHERE cinema_id = %s AND deleted_at IS NULL
                        {'AND is_available' if available_only else ''}
                        ORDER BY {CATEGORY_ORDER}, name""", (cinema_id,))
     return cursor.fetchall()

@@ -75,8 +75,14 @@ CORS_ORIGINS=http://<ELASTIC-IP>
 PUBLIC_SITE_URL=http://<ELASTIC-IP>
 HOLDS_BACKEND=postgres
 QUEUE_BACKEND=inline
-EMAIL_BACKEND=log
+EMAIL_PROVIDER=smtp
+SMTP_USERNAME=<sender Gmail address>
+SMTP_PASSWORD=<Gmail App Password>
+EMAIL_FROM_NAME=CineBook
+ADMIN_ALERT_EMAILS=<ops inbox>
 ```
+
+`EMAIL_PROVIDER=outbox` (the default) sends nothing. See `docs/EMAIL.md` for the email settings.
 
 Keep your other keys (the chat API key, `DEMO_PHONE_ACCESS_CODE`) and give them new values. Don't reuse your local passwords.
 
@@ -100,6 +106,32 @@ cd /opt/cinebook && git pull
 (cd frontend && npm ci && VITE_API_URL=/api npm run build)
 sudo systemctl restart cinebook
 ```
+
+### Database changes when updating an existing server
+
+`schema.sql` is only for a new, empty database. On a server that already has data, apply each new
+migration once, in order, after `git pull` and before restarting. For this release, that means 018 to 021:
+
+```bash
+for m in 018_integrity 019_admin_scope 020_email 021_venue_admin; do
+  psql "postgresql://cinebook:CHANGE_ME@localhost/moviebooking" -v ON_ERROR_STOP=1 -f db/migrations/$m.sql || break
+done
+```
+
+Back up first: `pg_dump -Fc moviebooking > before-018.dump`. Each migration runs in its own transaction.
+Migration 018 refuses to run if existing bookings already break the new rules. Every migration has a
+`_down.sql` file to undo it.
+
+### Email from EC2
+
+- Gmail SMTP uses outbound port **587** (STARTTLS). AWS throttles outbound port **25** only, so 587 works.
+  The security group's default outbound rule ("all traffic") already allows it.
+- Put `SMTP_PASSWORD` in `backend/.env` (with `chmod 600`). Alternatively, store it in SSM Parameter Store
+  (SecureString) and export it in the systemd unit through `EnvironmentFile=`. Never commit it.
+- Gmail limits: about **500 recipients a day** for a personal account, about 2,000 for Google Workspace.
+  For larger volumes, switch to `EMAIL_PROVIDER=ses`. SES is chargeable and needs a verified domain and
+  production access. Don't turn it on without approving the cost.
+- After deploying, open **Admin → Emails → Test connection**, then **Send test email**.
 
 ## When something doesn't work
 

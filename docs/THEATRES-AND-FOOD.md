@@ -18,7 +18,7 @@ SELECT * FROM theatres;      -- id, name, city, address, area, chain, is_active,
 
 ## ER diagram
 
-New tables and columns are marked **NEW**.
+New tables and columns are marked **NEW** (016) or with their migration number (018–021).
 
 ```mermaid
 erDiagram
@@ -35,6 +35,9 @@ erDiagram
     BOOKINGS ||--o{ BOOKING_ITEMS : "orders (NEW)"
     MENU_ITEMS ||--o{ BOOKING_ITEMS : "is ordered as (NEW)"
     BOOKINGS ||--o{ PAYMENTS : "is paid by"
+    BOOKINGS ||--o{ EMAIL_MESSAGES : "notifies (020)"
+    ADMIN_USERS ||--o{ ADMIN_USER_CINEMAS : "is scoped to (019)"
+    CINEMAS ||--o{ ADMIN_USER_CINEMAS : "is managed by (019)"
 
     CINEMAS {
         bigint id PK
@@ -53,6 +56,7 @@ erDiagram
         int total_rows
         int seats_per_row
         jsonb section_names "category names e.g. Classic / Premium"
+        bool is_active "021: closed screens take no new shows"
     }
     SEATS {
         bigint id PK
@@ -60,6 +64,7 @@ erDiagram
         text row_label
         int seat_number "UNIQUE (screen_id, row_label, seat_number)"
         text seat_type "REGULAR / PREMIUM / RECLINER"
+        bool is_blocked "021: out of service, cannot be sold"
     }
     SHOWS {
         bigint id PK
@@ -75,7 +80,7 @@ erDiagram
     MOVIES {
         bigint id PK
         text title
-        int duration_minutes
+        int duration_minutes "018: cannot grow into the next show"
     }
     BOOKINGS {
         bigint id PK
@@ -84,13 +89,13 @@ erDiagram
         bigint customer_id FK
         text status
         numeric total_amount "grand total = tickets + food"
-        numeric food_amount "NEW"
+        numeric food_amount "NEW; 018: = sum of booking_items (deferred check)"
     }
     BOOKING_SEATS {
         bigint id PK
-        bigint booking_id FK
+        bigint booking_id FK "018: (booking_id, show_id) FK to bookings"
         bigint show_id FK
-        bigint seat_id FK
+        bigint seat_id FK "018: seat must be on the show's screen"
         numeric price
     }
     MENU_ITEMS {
@@ -100,6 +105,7 @@ erDiagram
         text category "POPCORN BEVERAGE SNACK COMBO DESSERT"
         numeric price
         bool is_available "false = out of stock"
+        timestamptz deleted_at "021: soft delete; name unique among live items"
     }
     BOOKING_ITEMS {
         bigint id PK "NEW"
@@ -112,6 +118,26 @@ erDiagram
     CUSTOMERS {
         bigint id PK
         text email
+    }
+    EMAIL_MESSAGES {
+        bigint id PK "020"
+        text kind
+        text dedupe_key "UNIQUE"
+        text status "PENDING SENDING SENT FAILED"
+        text delivery_status "UNKNOWN ACCEPTED DELIVERED BOUNCED COMPLAINED"
+        int attempts
+        bigint booking_id FK
+        bigint resend_of FK
+    }
+    ADMIN_USERS {
+        bigint id PK
+        text username
+        text email "019"
+        bool all_cinemas "019: false = only listed theatres"
+    }
+    ADMIN_USER_CINEMAS {
+        bigint admin_user_id FK "019"
+        bigint cinema_id FK
     }
     PAYMENTS {
         bigint id PK
@@ -174,6 +200,16 @@ yet gets a 6-item starter menu. The weekly programme generator then schedules sh
 | `GET /admin/schedule/films`, `POST /admin/shows` | manager | Schedule a show on a screen; 409 if it overlaps |
 | `GET/POST /admin/cinemas/{id}/menu` | manager | List or add menu items |
 | `PATCH /admin/menu-items/{id}` | manager | Edit an item or mark it out of stock / back in stock |
+| `PATCH /admin/screens/{id}` | manager | Rename, change format or category names, close or reopen (021). Closing is refused while upcoming shows have bookings; unbooked upcoming shows are cancelled |
+| `PATCH /admin/screens/{id}/seats` | manager | `seat_ids` or `labels` (`"A1"`, or a whole row `"C"`) plus `seat_type` or `is_blocked`. A sold or held seat cannot be blocked |
+| `POST /admin/screens/{id}/rows` | manager | Add one row at the back (grid layouts only) |
+| `DELETE /admin/menu-items/{id}`, `POST …/restore` | manager | Soft-delete or restore a menu item; past bookings keep their lines |
+| `GET /admin/emails`, `GET /admin/emails/config`, `POST /admin/emails/test-connection`, `POST /admin/emails/test`, `POST /admin/emails/{id}/retry`, `POST /admin/emails/{id}/resend` | super admin | Email delivery dashboard (see [EMAIL.md](EMAIL.md)) |
+| `POST /auth/verify-email/send`, `POST /auth/verify-email`, `POST /auth/password/forgot`, `POST /auth/password/reset` | customer | Email verification and password reset codes |
+
+**Theatre scope (019):** a staff account with `all_cinemas = false` only sees and changes its listed theatres.
+Any other theatre, screen, show, menu item or booking answers **404**. Adding a theatre needs all-theatre
+access (**403** otherwise). Super admins always have every theatre.
 
 Every admin change is written to the audit log. Support staff can view these but cannot change them.
 

@@ -132,9 +132,9 @@ def booking_confirmed(b) -> tuple:
                   _money(Decimal(i["unit_price"]) * i["quantity"])) for i in food]
     html = p(f"Hello {_e(b['full_name'])}, your tickets are confirmed. Show the QR code or your booking ID at the cinema.")
     html += facts(_booking_facts(b) + [("Payment", f"{payment} · ref {b.get('payment_ref') or '-'}")])
-    html += f'<h2 style="margin:4px 0 8px;font-size:16px">Tickets</h2>' + lines_table(ticket_rows, ("Ticket subtotal", _money(tickets)))
+    html += '<h2 style="margin:4px 0 8px;font-size:16px">Tickets</h2>' + lines_table(ticket_rows, ("Ticket subtotal", _money(tickets)))
     if food:
-        html += (f'<h2 style="margin:4px 0 8px;font-size:16px">Food &amp; beverages</h2>'
+        html += ('<h2 style="margin:4px 0 8px;font-size:16px">Food &amp; beverages</h2>'
                  + note("Collect at the food counter with your booking ID.")
                  + lines_table(food_rows, ("Food subtotal", _money(food_total))))
     html += lines_table([("Ticket subtotal", _money(tickets)), ("Food subtotal", _money(food_total))],

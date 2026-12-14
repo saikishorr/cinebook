@@ -11,7 +11,7 @@ const TABS = [['shows', 'Shows'], ['screens', 'Screens'], ['menu', 'Food menu'],
 
 // Theatres (add, edit, switch on or off), their screens and seat layouts, shows by day (schedule, cancel)
 // and each theatre's food & beverage menu.
-export default function CinemasAdmin({ can, onSignOut }) {
+export default function CinemasAdmin({ session, can, onSignOut }) {
   const [cinemas, setCinemas] = useState(null)
   const [selectedId, setSelectedId] = useState(null)
   const days = useMemo(() => nextDays(8), [])
@@ -97,7 +97,7 @@ export default function CinemasAdmin({ can, onSignOut }) {
     <div className="admin-section">
       <div className="section-heading admin-head">
         <div><span className="eyebrow">VENUES</span><h1 className="admin-title">Theatres, screens & shows</h1></div>
-        {can('cinemas.manage') && !adding && <button type="button" className="button primary" onClick={() => setAdding(true)}>+ Add theatre</button>}
+        {can('cinemas.manage') && !session?.cinema_ids && !adding && <button type="button" className="button primary" onClick={() => setAdding(true)}>+ Add theatre</button>}
       </div>
       {adding && (
         <section className="panel admin-card">

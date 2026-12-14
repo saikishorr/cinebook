@@ -1,8 +1,6 @@
 """Exact additive cinema contract, scoped fixtures, real local confirmation."""
 import secrets
 from datetime import datetime, time, timedelta
-from email import policy
-from email.parser import BytesParser
 from pathlib import Path
 from zoneinfo import ZoneInfo
 

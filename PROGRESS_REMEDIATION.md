@@ -1,6 +1,13 @@
 # Audit remediation & Gmail SMTP — progress
 
-Next step: Stage 6 — browser walkthrough (customer + admin), then docs (ER, API, README, .env.example, EMAIL.md, EC2), final report.
+Next step: none — all stages complete. Remaining manual items for the owner are listed under "Summary".
+
+## Summary
+- Built: DB integrity (018), shows for both seeded theatres, SMS grand total, theatre-scoped staff (019),
+  transactional email outbox with Gmail SMTP/SES/demo providers and 11 kinds (020), screen/seat/menu management (021), docs.
+- Verified: 225 backend + 20 worker tests on an isolated DB; browser walkthrough (customer + admin); real Gmail send (5 emails in INBOX).
+- Not verified / manual: HTML rendering inspected in Gmail by a human; SES (not activated); delivery confirmation beyond SMTP 250;
+  applying migrations 018–021 to the real `moviebooking` DB (owner's decision, back up first).
 
 Resume with: `continue — read PROGRESS_REMEDIATION.md and resume from "Next step".`
 Tests run against an isolated DB only (`cinebook_test`, built from db/schema.sql + db/seed.sql). Never against `moviebooking`.
@@ -42,3 +49,10 @@ Tests run against an isolated DB only (`cinebook_test`, built from db/schema.sql
 - [ ] Full test suite + probes + browser walkthrough
 - [ ] Docs: ER diagram, API, README, .env.example, EC2/Gmail notes
 - [ ] Final report
+
+## Stage 6 — Walkthrough, docs, final regression
+- [x] Browser walkthrough (Playwright + Chrome, cinebook_test, demo email): register → city chips (Mumbai/Pune) → Andheri → tomorrow's show → seats → food (2 × Movie Combo) → ₹1,298 → test payment → CONFIRMED ticket with food lines; booking_confirmed + payment_receipt .eml written; verify banner; forgot-password page; no JS errors.
+- [x] Admin as super admin: dashboard, cinemas, emails, staff (theatre access), bookings. Screen rename, seats B3/B4 blocked (shown BLOCKED on the seat map), add row, close (unbooked shows cancelled) + reopen, menu Remove.
+- [x] Admin as Mumbai-only manager: only Andheri everywhere, no Staff/Emails. Fix: "+ Add theatre" hidden for scoped staff (CinemasAdmin.jsx).
+- [x] Docs: docs/EMAIL.md (new), THEATRES-AND-FOOD.md ER + API, README, START-HERE, backend/.env.example placeholders, deploy/EC2-DEPLOY.md (migrations 018–021, port 587, secrets, Gmail limits).
+- [x] Final regression on a fresh cinebook_test: 225 backend + 20 worker passed; ruff clean (6 unused-import/f-string fixes); oxlint + vite build OK.

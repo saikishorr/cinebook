@@ -30,13 +30,14 @@ booking. Upcoming films open for **advance booking** from their release date.
 - **Coming soon and advance booking**: films are only scheduled from their release date.
 - Dynamic pricing: weekend and evening surcharges, and premium formats.
 - Accounts (`/register`, `/my-bookings`), find a booking, and cancellation with a cut-off time and an automatic refund.
-- Confirmation email and an **SMS** with a link to a booking-aware **chat assistant** (Gemini).
+- HTML emails (confirmation with QR code, receipt, cancellation, refund, reminder, email verification, password reset) and an **SMS** with a link to a booking-aware **chat assistant** (Gemini).
 - A Help page, plus an SMS inbox page that shows the booking messages.
 
 **For staff (admin console at `/admin`)**
 - Dashboard, bookings, customers, films, cinemas and shows.
 - Add and edit theatres, add screens with their seat layout (rows × seats, Classic/Premium/Recliner rows), schedule shows (overlaps refused), and manage each theatre's menu (out of stock).
-- Roles (Super admin, Manager, Support) enforced by the API, and an audit log of every staff change.
+- Roles (Super admin, Manager, Support) enforced by the API, **theatre-scoped staff accounts**, and an audit log of every staff change.
+- Edit and close screens, take seats out of service, add rows, soft-delete menu items; an **Emails** page with delivery status, test connection, retry and resend.
 - Add films from TMDB or by hand; activating a film schedules it straight away.
 
 **Engineering**
@@ -49,7 +50,8 @@ booking. Upcoming films open for **advance booking** from their release date.
 - A background job checks unfinished payments with Razorpay, expires unpaid bookings (freeing their seats) and retries refunds.
 - A postponed release cancels and refunds bookings for shows before the new date.
 - Versioned SQL migrations (with down scripts), rate limiting, structured logging with request IDs.
-- Emails are written as `.eml` files to `backend/outbox/` (connect a mail service to deliver them).
+- Database-enforced integrity (migration 018): booked seats must belong to the show's screen, food totals must match their lines, and runtime changes cannot create overlapping shows.
+- A transactional email outbox with retries, dedupe and admin alerts. Gmail SMTP, Amazon SES or demo `.eml` files; email never blocks a booking ([docs/EMAIL.md](docs/EMAIL.md)).
 - CI on every push: ruff, pytest against a real PostgreSQL (Python 3.12 and 3.13), oxlint and a frontend build.
 
 ## Architecture
@@ -181,6 +183,9 @@ Copy each `.env.example` to `.env`. These are the main backend settings:
 | `TMDB_API_KEY` | Film import and admin film search | your key |
 | `CANCEL_CUTOFF_MINUTES` | Latest cancellation before the show | `120` |
 | `REQUIRE_LOGIN_FOR_BOOKING` | Set `false` to allow guest booking | `true` |
+| `EMAIL_PROVIDER` | `outbox` (demo, sends nothing), `smtp` or `ses` | `outbox` |
+| `SMTP_USERNAME` / `SMTP_PASSWORD` | Gmail address and **App Password** (secret; `.env` only), see [docs/EMAIL.md](docs/EMAIL.md) | |
+| `EMAIL_FROM_NAME` / `ADMIN_ALERT_EMAILS` / `REMINDER_HOURS_BEFORE` | Sender name, failure-alert inboxes, reminder lead time | `CineBook` / *(empty)* / `3` |
 
 > 🔒 Never commit `.env` files. The `.gitignore` already excludes them.
 
@@ -202,6 +207,7 @@ PostgreSQL and are skipped when it is unreachable. With the real model, the chat
 
 - [START-HERE.md](START-HERE.md): setup, what is (and is not) included, safety, accounts and roles
 - [docs/THEATRES-AND-FOOD.md](docs/THEATRES-AND-FOOD.md): multiple theatres & screens, food & beverages: ER diagram, migration, API, how to test
+- [docs/EMAIL.md](docs/EMAIL.md): transactional email, Gmail SMTP setup, limits, delivery dashboard
 - [docs/OPERATIONS.md](docs/OPERATIONS.md): cinema/film imports, editable seat layouts, film admin, weekly programmes
 - [docs/PROJECT-JOURNAL.md](docs/PROJECT-JOURNAL.md): how the project was built, decisions and problems solved
 - [docs/phase3-chatbot-design.md](docs/phase3-chatbot-design.md): chat assistant design

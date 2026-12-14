@@ -58,7 +58,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\run-local.ps1
 
 Open http://localhost:5173 (API docs: http://localhost:8000/docs). The two terminal windows run the API
 and frontend; close them to stop. Booking confirmation runs inside the API process, right after each booking.
-Seat holds are stored in PostgreSQL. Demo emails are saved in `backend/outbox/`. Re-run setup to apply
+Seat holds are stored in PostgreSQL. Demo emails are saved in `backend/outbox/`. To send real email through Gmail, put `EMAIL_PROVIDER=smtp`, `SMTP_USERNAME` and a Gmail
+**App Password** in `backend\.env` (see [docs/EMAIL.md](docs/EMAIL.md)), restart, and use **Admin → Emails → Test connection**. Re-run setup to apply
 outstanding migrations and add shows for today. Existing data is preserved. `setup-local.ps1 -Reset` asks
 for `RESET` before deleting data.
 The commands above allow scripts for those processes only, so they work with Windows' default

@@ -1,8 +1,6 @@
 """Editable geometry, curated venue rules, protected relayout and recliner checkout."""
 import json
 import shutil
-from email import policy
-from email.parser import BytesParser
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 

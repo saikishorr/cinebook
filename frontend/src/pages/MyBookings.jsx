@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { cancelMyBooking, getMyBookings } from '../api'
 import { useAuth } from '../auth'
+import VerifyEmailBanner from '../components/VerifyEmailBanner'
 import EmptyState from '../components/EmptyState'
 import ErrorState from '../components/ErrorState'
 import LoadingState from '../components/LoadingState'
@@ -94,6 +95,7 @@ export default function MyBookings() {
       <div className="section-heading">
         <div><span className="eyebrow">HELLO, {user.full_name.split(' ')[0].toUpperCase()}</span><h1 className="page-title">My bookings<span className="accent">.</span></h1></div>
       </div>
+      <VerifyEmailBanner />
       {error ? <ErrorState message={error} /> : !bookings ? <LoadingState /> : bookings.length === 0 ? (
         <EmptyState title="No bookings yet">Pick a movie and your seats, and your tickets will appear here. <Link to="/">Browse movies</Link></EmptyState>
       ) : (

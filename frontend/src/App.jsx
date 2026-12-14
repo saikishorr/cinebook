@@ -15,6 +15,7 @@ import ChatLanding from './pages/ChatLanding'
 import Help from './pages/Help'
 import Admin from './pages/Admin'
 import SignIn from './pages/SignIn'
+import ForgotPassword from './pages/ForgotPassword'
 import MyBookings from './pages/MyBookings'
 import TestPayment from './pages/TestPayment'
 
@@ -38,6 +39,7 @@ export default function App() {
           <Route path="/admin/*" element={<Admin />} />
           <Route path="/login" element={<SignIn />} />
           <Route path="/register" element={<SignIn mode="register" />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/my-bookings" element={<MyBookings />} />
           <Route path="/test-payment/:txnid" element={<TestPayment />} />
           <Route path="*" element={<NotFound />} />

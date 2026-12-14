@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth'
 import Shell from '../components/Shell'
 import { useDocumentTitle } from '../utils/hooks'
@@ -13,6 +13,7 @@ export default function SignIn({ mode = 'signin' }) {
   const { user, signIn, register } = useAuth()
   const navigate = useNavigate()
   const [params] = useSearchParams()
+  const notice = useLocation().state?.notice
   const next = safeNext(params.get('next'))
   const registering = mode === 'register'
   const [form, setForm] = useState({ full_name: '', email: '', phone: '', password: '' })
@@ -59,6 +60,7 @@ export default function SignIn({ mode = 'signin' }) {
         <p className="muted">{next.startsWith('/shows/') || next.startsWith('/checkout/')
           ? 'Sign in to hold your seats and book. Your selection is kept.'
           : registering ? 'Book tickets faster and find all your bookings in one place.' : 'Sign in to book tickets and see your bookings.'}</p>
+        {notice && <p className="form-notice" role="status">{notice}</p>}
         <form className="auth-form" onSubmit={submit} noValidate>
           {registering && (
             <label>Full name
@@ -79,6 +81,7 @@ export default function SignIn({ mode = 'signin' }) {
           </label>
           {error && <p className="form-error" role="alert">{error}</p>}
           <button className="button primary full" disabled={busy}>{busy ? 'Please wait…' : registering ? 'Create account' : 'Sign in'}</button>
+          {!registering && <Link className="forgot-link" to="/forgot-password">Forgot your password?</Link>}
         </form>
         <p className="auth-switch">
           {registering ? 'Already have an account?' : 'New to CineBook?'} <Link to={other}>{registering ? 'Sign in' : 'Create an account'}</Link>

@@ -166,6 +166,12 @@ export const signOutAccount = () => request('/auth/logout', { method: 'POST' })
 export const getMe = () => request('/auth/me')
 export const updateMe = changes => request('/auth/me', { method: 'PATCH', body: JSON.stringify(changes) })
 export const getMyBookings = () => request('/me/bookings')
+export const sendVerificationCode = () => request('/auth/verify-email/send', { method: 'POST' })
+export const verifyEmail = code => request('/auth/verify-email', { method: 'POST', body: JSON.stringify({ code }) })
+export const forgotPassword = email => request('/auth/password/forgot', { method: 'POST', body: JSON.stringify({ email }) })
+export const resetPassword = (email, code, newPassword) => request('/auth/password/reset', {
+  method: 'POST', body: JSON.stringify({ email, code, new_password: newPassword }),
+})
 export const cancelMyBooking = bookingRef => request(`/me/bookings/${encodeURIComponent(bookingRef)}/cancel`, { method: 'POST' })
 
 // ---------------------------------------------------------------- Admin console
@@ -198,4 +204,10 @@ export const adminCreateStaff = staff => adminRequest('/staff', { method: 'POST'
 export const adminUpdateStaff = (id, changes) => adminRequest(`/staff/${id}`, { method: 'PATCH', body: JSON.stringify(changes) })
 export const adminAudit = params => adminRequest(`/audit${qs(params)}`)
 export const adminPaymentSettings = () => adminRequest('/settings/payments')
+export const adminEmails = params => adminRequest(`/emails${qs(params)}`)
+export const adminEmailConfig = () => adminRequest('/emails/config')
+export const adminTestEmailConnection = () => adminRequest('/emails/test-connection', { method: 'POST' })
+export const adminSendTestEmail = to => adminRequest('/emails/test', { method: 'POST', body: JSON.stringify({ to }) })
+export const adminRetryEmail = id => adminRequest(`/emails/${id}/retry`, { method: 'POST' })
+export const adminResendEmail = id => adminRequest(`/emails/${id}/resend`, { method: 'POST' })
 export const adminSetPaymentMode = mode => adminRequest('/settings/payments', { method: 'PUT', body: JSON.stringify({ mode }) })

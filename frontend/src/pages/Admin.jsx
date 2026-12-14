@@ -6,6 +6,7 @@ import Audit from './admin/Audit'
 import Bookings from './admin/Bookings'
 import CinemasAdmin from './admin/CinemasAdmin'
 import Customers from './admin/Customers'
+import Emails from './admin/Emails'
 import Dashboard from './admin/Dashboard'
 import Films from './admin/Films'
 import Payments from './admin/Payments'
@@ -21,6 +22,7 @@ const SECTIONS = [
   { path: 'staff', label: 'Staff & roles', icon: '🛡', permission: 'staff.manage', element: Staff },
   { path: 'audit', label: 'Audit log', icon: '🧾', permission: 'audit.view', element: Audit },
   { path: 'payments', label: 'Payments', icon: '💳', permission: 'settings.manage', element: Payments },
+  { path: 'emails', label: 'Emails', icon: '✉', permission: 'emails.manage', element: Emails },
 ]
 
 export default function Admin() {

@@ -144,3 +144,38 @@ CROSS JOIN (VALUES
 ) AS v(name, category, price, description)
 WHERE NOT EXISTS (SELECT 1 FROM menu_items m WHERE m.cinema_id = c.id)
 ON CONFLICT (cinema_id, lower(name)) DO NOTHING;
+
+-- Shows for the two seeded theatres, so a fresh database can be booked end to end straight away:
+-- four shows a day on every seeded screen for the next seven days, rotating through the active, released
+-- films that fit a 3.5-hour slot (210 min >= film + 20 min cleaning gap). A slot that would overlap a show
+-- already on that screen (from an earlier run or the weekly programme) is skipped, so this stays repeatable.
+WITH films AS (
+    SELECT id, duration_minutes, release_date, row_number() OVER (ORDER BY id) AS film_no, count(*) OVER () AS films
+    FROM movies WHERE is_active AND duration_minutes <= 190
+), slots AS (
+    SELECT sc.id AS screen_id, c.source_key,
+           ((now() AT TIME ZONE 'Asia/Kolkata')::date + d.day_offset + t.show_time) AT TIME ZONE 'Asia/Kolkata' AS start_time,
+           (now() AT TIME ZONE 'Asia/Kolkata')::date + d.day_offset AS show_day,
+           row_number() OVER (ORDER BY d.day_offset, t.time_no, c.source_key, sc.name) AS slot_no
+    FROM screens sc JOIN cinemas c ON c.id = sc.cinema_id
+    CROSS JOIN generate_series(0, 6) AS d(day_offset)
+    CROSS JOIN (VALUES (1, TIME '10:00'), (2, TIME '13:30'), (3, TIME '17:00'), (4, TIME '20:30')) AS t(time_no, show_time)
+    WHERE c.source_key IN ('seed:cinebook-pune-central', 'seed:cinebook-mumbai-andheri')
+), planned AS (
+    SELECT slots.screen_id, slots.start_time, f.id AS movie_id, f.duration_minutes,
+           CASE WHEN slots.source_key LIKE '%mumbai%' THEN 230 ELSE 200 END AS regular_price,
+           CASE WHEN slots.source_key LIKE '%mumbai%' THEN 380 ELSE 350 END AS premium_price,
+           CASE WHEN slots.source_key LIKE '%mumbai%' THEN 650 ELSE 600 END AS recliner_price
+    FROM slots JOIN films f ON f.film_no = ((slots.slot_no - 1) % f.films) + 1
+    WHERE slots.start_time > now() + interval '1 hour'
+      AND (f.release_date IS NULL OR f.release_date <= slots.show_day)
+)
+INSERT INTO shows (movie_id, screen_id, start_time, regular_price, premium_price, recliner_price, status)
+SELECT p.movie_id, p.screen_id, p.start_time, p.regular_price, p.premium_price, p.recliner_price, 'SCHEDULED'
+FROM planned p
+WHERE NOT EXISTS (
+    SELECT 1 FROM shows s JOIN movies m ON m.id = s.movie_id
+    WHERE s.screen_id = p.screen_id AND s.status = 'SCHEDULED'
+      AND s.start_time < p.start_time + make_interval(mins => p.duration_minutes) + interval '20 minutes'
+      AND p.start_time < s.start_time + make_interval(mins => m.duration_minutes) + interval '20 minutes')
+ON CONFLICT (screen_id, start_time) DO NOTHING;

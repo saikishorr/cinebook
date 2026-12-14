@@ -1,6 +1,6 @@
 # Audit remediation & Gmail SMTP — progress
 
-Next step: Stage 2 — seed shows for seeded theatres; SMS always carries the grand total.
+Next step: Stage 3 — theatre-scoped admin permissions (migration 019_admin_scope).
 
 Resume with: `continue — read PROGRESS_REMEDIATION.md and resume from "Next step".`
 Tests run against an isolated DB only (`cinebook_test`, built from db/schema.sql + db/seed.sql). Never against `moviebooking`.
@@ -18,8 +18,8 @@ Tests run against an isolated DB only (`cinebook_test`, built from db/schema.sql
   - Done: db/migrations/018_integrity(.sql,_down.sql), schema.sql mirror, admin.py (409), scripts/import_tmdb.py (keeps old runtime), bookings.py, tests/test_integrity.py (6 new). test_cinemas_api legacy test updated to the new visibility rule + new hidden case. 207 backend + 19 worker pass.
 
 ## Stage 2 — Seed, SMS, test fixtures
-- [ ] seed.sql: shows for both seeded theatres
-- [ ] SMS always includes grand total
+- [x] seed.sql: shows for both seeded theatres (4/day x 7 days, overlap-safe, rerunnable)
+- [x] SMS always includes grand total (worker/demo_sms.py + test)
 - [x] test_seat_layouts creates its own layout fixture
 
 ## Stage 3 — Theatre-scoped admin permissions

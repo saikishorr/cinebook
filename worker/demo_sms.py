@@ -64,7 +64,8 @@ def _rupees(amount) -> str:
 def build_sms_text(booking_ref: str, movie: str, start_time, screen: str, seats: list[str], link: str,
                    cinema_name: str = "CineBook Cinema", cinema_area: str = "Pune",
                    food: list[str] | None = None, total=None) -> str:
-    """Keep the link intact while shortening venue and movie text to one SMS (two when food was ordered).
+    """Keep the link and the grand total intact while shortening venue and movie text to one SMS
+    (two when food was ordered).
 
     food is ["2 x Popcorn", ...]; total is the grand total (tickets + food).
     """
@@ -99,8 +100,11 @@ def build_sms_text(booking_ref: str, movie: str, start_time, screen: str, seats:
         seat_text = seats[0] if seats else "-"
     if len(compose()) > limit and food:
         food_text = f"{sum(int(label.split(' x ', 1)[0]) for label in food)} items"
+    # The grand total is never dropped: the area and the film title give way instead.
     if len(compose()) > limit:
-        total_text = ""
+        area = shorten(area, max(4, len(area) - (len(compose()) - limit)))
+    if len(compose()) > limit:
+        title = shorten(title, max(4, len(title) - (len(compose()) - limit)))
     if len(compose()) > limit:
         raise ValueError("PUBLIC_SITE_URL is too long to fit an SMS with its booking and cinema")
     return compose()

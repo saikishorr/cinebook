@@ -86,3 +86,21 @@ def test_sms_failure_never_undoes_the_booking(connection, make_booking, monkeypa
         cur.execute("SELECT status FROM bookings WHERE id = %s", (body["booking_id"],))
         assert cur.fetchone()["status"] == "CONFIRMED"
     assert _rows(connection, body["booking_id"]) == ([], [])       # the half-made link was rolled back
+
+
+def test_grand_total_survives_the_tightest_sms():
+    """Many seats, a long venue, title and food list: the grand total is still in the message."""
+    from datetime import datetime, timezone
+    from demo_sms import build_sms_text, SMS_LIMIT, LONG_SMS_LIMIT
+    link = "https://cinebook.example.com/c/AbCdEfGhIj"
+    start = datetime(2026, 12, 20, 13, 30, tzinfo=timezone.utc)
+    seats = [f"Recliner N{n}" for n in range(1, 9)]
+    plain = build_sms_text("BKAB12CD", "An Extraordinarily Long Film Title: The Director's Extended Cut", start,
+                           "Screen 3 IMAX", seats, link, "CineBook Very Long Multiplex Name Central Mall",
+                           "Shivajinagar Fergusson College Road", total=5040)
+    assert len(plain) <= SMS_LIMIT and "Total Rs5040" in plain and link in plain
+    food = [f"{n} x Large Caramel Popcorn Tub Number {n}" for n in range(1, 9)]
+    with_food = build_sms_text("BKAB12CD", "An Extraordinarily Long Film Title", start, "Screen 3", seats, link,
+                               "CineBook Very Long Multiplex Name Central Mall", "Shivajinagar", food=food,
+                               total=__import__("decimal").Decimal("12345.50"))
+    assert len(with_food) <= LONG_SMS_LIMIT and "Total Rs12345.50" in with_food

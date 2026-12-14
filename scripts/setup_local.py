@@ -76,7 +76,11 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except psycopg.Error:
+    except psycopg.OperationalError:
         # Connection exceptions can include passwords in a DSN; keep the message generic.
         logging.error("Database setup failed. Check PostgreSQL is running and DATABASE_URL credentials are correct.")
+        raise SystemExit(1) from None
+    except psycopg.Error as error:
+        # Connected fine, so the problem is in the SQL (a constraint, a migration); this message holds no DSN.
+        logging.error("Database setup failed: %s: %s", type(error).__name__, str(error).splitlines()[0])
         raise SystemExit(1) from None

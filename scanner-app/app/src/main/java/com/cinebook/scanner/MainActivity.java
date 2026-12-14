@@ -49,9 +49,34 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("scanner", MODE_PRIVATE);
-        scanner = GmsBarcodeScanning.getClient(this,
-                new GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build());
+        // If anything ever crashes, keep the reason and show it on the next start instead of closing silently.
+        Thread.UncaughtExceptionHandler system = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
+            prefs.edit().putString("crash", android.util.Log.getStackTraceString(error)).commit();
+            if (system != null) system.uncaughtException(thread, error);
+        });
+        String crash = prefs.getString("crash", "");
+        if (!crash.isEmpty()) {
+            prefs.edit().remove("crash").apply();
+            LinearLayout box = page(Color.WHITE);
+            text(box, "The app closed last time because of this error:", 16, RED, true);
+            text(box, crash.length() > 1500 ? crash.substring(0, 1500) : crash, 12, DARK, false);
+            button(box, "Continue", v -> start());
+            return;
+        }
+        start();
+    }
+
+    private void start() {
         if (prefs.getString("token", "").isEmpty()) showLogin(null); else showHome(null);
+    }
+
+    private GmsBarcodeScanner scanner() {
+        if (scanner == null) {
+            scanner = GmsBarcodeScanning.getClient(this,
+                    new GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build());
+        }
+        return scanner;
     }
 
     // ---------- screens ----------
@@ -147,11 +172,15 @@ public class MainActivity extends Activity {
     }
 
     private void scan() {
-        scanner.startScan()
+        try {
+            scanner().startScan()
                 .addOnSuccessListener(code -> check(code.getRawValue()))
                 .addOnCanceledListener(() -> showHome(null))
                 .addOnFailureListener(e -> showHome("Scanner unavailable: " + message(e)
                         + "\n(Needs Google Play services; the first scan downloads the scanner.)"));
+        } catch (Exception e) {
+            showHome("Scanner unavailable: " + message(e));
+        }
     }
 
     private void check(String code) {

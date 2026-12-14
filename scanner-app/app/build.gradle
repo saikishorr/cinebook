@@ -7,14 +7,14 @@ android {
         applicationId "com.cinebook.scanner"
         minSdk 24
         targetSdk 36
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "1.1"
     }
     buildTypes {
         release {
             minifyEnabled true
             shrinkResources true
-            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt")
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
             // Signed with the local debug key so the APK installs directly; use your own key for the Play Store.
             signingConfig signingConfigs.debug
         }

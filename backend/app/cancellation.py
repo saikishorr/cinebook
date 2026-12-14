@@ -21,19 +21,23 @@ def cancel_booking_row(cursor, booking_id: int, cancelled_by: str) -> str | None
     return refund_ref
 
 
-def email_cancellation(connection, booking_ref: str, show_id: int) -> None:
-    """After commit: send the refund to the gateway, then the cancellation email.
+def email_cancellation(connection, booking_ref: str, show_id: int, show_cancelled: bool = False,
+                       reason: str | None = None) -> None:
+    """After commit: send the refund to the gateway, then queue and send the cancellation email.
 
-    Neither step can undo the cancellation; a refund that fails here is retried in the background.
+    Neither step can undo the cancellation; a refund that fails here is retried in the background,
+    and an email that fails is retried by the email outbox.
     """
-    from app.email import send_cancellation
+    from app import mail, notifications
     from app.payments import process_refunds
-    from app.routers.bookings import _booking_details
     try:
         process_refunds(booking_ref=booking_ref)
     except Exception:
         logger.exception("Could not send the refund for %s; it will be retried", booking_ref)
     try:
-        send_cancellation({**_booking_details(booking_ref, connection), "show_id": show_id})
+        with connection.transaction():
+            ids = notifications.queue_cancellation(connection, booking_ref, show_cancelled=show_cancelled, reason=reason)
+        connection.commit()
+        mail.dispatch(ids)
     except Exception:
-        logger.exception("Could not send cancellation email for %s", booking_ref)
+        logger.exception("Could not queue the cancellation email for %s", booking_ref)

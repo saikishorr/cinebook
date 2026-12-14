@@ -16,7 +16,7 @@ from psycopg.rows import dict_row
 from app import email
 from app.admin_auth import hash_password
 from app.config import settings
-from tests.conftest import DEMO_NUMBERS, pay
+from tests.conftest import DEMO_NUMBERS, outbox_text, pay
 
 PASSWORD = "Venue-Pass-2026"
 
@@ -178,7 +178,7 @@ def test_two_tickets_two_popcorn_one_drink_grand_total_and_confirmation(client, 
     pay(client, None, ref)                                 # the payment is for the grand total
     assert client.get(f"/bookings/{ref}").json()["status"] == "CONFIRMED"
     # The confirmation email lists theatre, screen, show time, seats, every food item and the grand total.
-    [message] = [path.read_text() for path in venue["outbox"].glob(f"{ref}-*.eml")]
+    [message] = [outbox_text(path) for path in venue["outbox"].glob(f"{ref}-booking_confirmed-*.eml")]
     for text in (f"Theatre: Test Pune {venue['tag']}", "Screen: Screen 1", "Seats: B3, B4", "2 x Popcorn @ INR 250.00 = INR 500.00",
                  "1 x Cola @ INR 120.00 = INR 120.00", "Tickets: INR 400.00", "Food & beverages: INR 620.00",
                  "Grand total paid: INR 1020.00", venue["start"].strftime("%a %d %b %Y, %I:%M %p")):

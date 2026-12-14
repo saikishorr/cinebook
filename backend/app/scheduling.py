@@ -70,7 +70,8 @@ def _notify_cancelled(notify):
     from app.config import settings
     with psycopg.connect(settings.database_url, autocommit=True, row_factory=dict_row) as connection:
         for booking_ref, show_id in notify:
-            email_cancellation(connection, booking_ref, show_id)
+            email_cancellation(connection, booking_ref, show_id, show_cancelled=True,
+                               reason="The film's release date changed")
 
 
 def _released(movie, day):

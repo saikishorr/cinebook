@@ -11,6 +11,7 @@ import pytest
 from psycopg.rows import dict_row, tuple_row
 
 from app.config import settings
+from tests.conftest import outbox_text
 from tests.test_local_contract import show as show, _book
 from tests.test_migrations import isolated_schema as isolated_schema
 
@@ -123,7 +124,7 @@ def test_real_cinema_booking_hold_chat_email_sms_demo(client, show, database_url
     assert booking["status"] == "CONFIRMED" and booking["screen_format"]
     for field in ("name", "area", "address"):
         assert booking["cinema_" + field] == cinema[field]
-    message = BytesParser(policy=policy.default).parsebytes(next(tmp_path.glob("*.eml")).read_bytes()).get_content()
+    message = outbox_text(next(tmp_path.glob("*-booking_confirmed-*.eml")))
     assert "Your tickets are confirmed" in message and "DEMO" not in message
     assert cinema["name"] in message and cinema["area"] in message
     with psycopg.connect(database_url) as conn:

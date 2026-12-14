@@ -1,6 +1,6 @@
 # Audit remediation & Gmail SMTP — progress
 
-Next step: Stage 4 — email platform: migration 020_email (email_messages outbox), app/mail package.
+Next step: Stage 4 (cont.) — frontend: admin Emails page; customer forgot-password + verify-email UI; then real Gmail delivery check.
 
 Resume with: `continue — read PROGRESS_REMEDIATION.md and resume from "Next step".`
 Tests run against an isolated DB only (`cinebook_test`, built from db/schema.sql + db/seed.sql). Never against `moviebooking`.
@@ -26,12 +26,13 @@ Tests run against an isolated DB only (`cinebook_test`, built from db/schema.sql
 - [x] admin_user_cinemas + admin_users.all_cinemas/email (019); scope enforced on cinemas, screens, menus, shows, show cancel, bookings, dashboard; staff API + UI (Staff.jsx). Customers list stays global (customers are not theatre-owned). tests/test_admin_scope.py (3). 210 pass.
 
 ## Stage 4 — Email platform
-- [ ] email_messages outbox table (dedupe key, status, attempts, next_attempt_at, provider message id)
-- [ ] Provider abstraction: outbox(file/demo), smtp (Gmail STARTTLS), ses stub
-- [ ] HTML + text templates (10 kinds), QR code on booking confirmation
-- [ ] Wire events: confirmation, payment receipt, cancellation, refund, show cancellation, reminders, welcome, OTP verify, password reset, admin alerts
-- [ ] Worker: async delivery in maintenance loop, retries/backoff, timeout, failure logging
-- [ ] Admin: dashboard, retry/resend, SMTP connection test, test email, masking
+- [x] email_messages outbox table (dedupe key, status, attempts, next_attempt_at, provider message id)
+- [x] Provider abstraction: outbox(file/demo), smtp (Gmail STARTTLS), ses stub
+- [x] HTML + text templates (10 kinds), QR code on booking confirmation
+- [x] Wire events: confirmation, payment receipt, cancellation, refund, show cancellation, reminders, welcome, OTP verify, password reset, admin alerts
+- [x] Worker: async delivery in maintenance loop, retries/backoff, timeout, failure logging
+  - Backend done: migration 020_email, app/mail (outbox/smtp/ses), app/notifications.py, admin_emails router, auth codes; tests/test_email.py (11). 6 older tests updated to read the multipart .eml / count per kind. 221+20 pass.
+- [~] Admin: dashboard, retry/resend, SMTP connection test, test email, masking
 - [ ] Real Gmail delivery verified
 
 ## Stage 5 — Admin usability (P2)

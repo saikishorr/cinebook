@@ -31,7 +31,7 @@ def _lookup(credentials, connection):
     if credentials is None or credentials.scheme.lower() != "bearer":
         return None
     with connection.cursor() as cursor:
-        cursor.execute("""SELECT u.id, u.full_name, u.email, u.phone, u.is_blocked, u.created_at
+        cursor.execute("""SELECT u.id, u.full_name, u.email, u.phone, u.is_blocked, u.created_at, u.email_verified_at
                           FROM user_sessions s JOIN users u ON u.id = s.user_id
                           WHERE s.token_hash = %s AND s.expires_at > now()""", (token_hash(credentials.credentials),))
         user = cursor.fetchone()

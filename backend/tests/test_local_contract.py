@@ -131,7 +131,9 @@ def test_local_flow_confirm_sms_chat_cancel(client, show, database_url, tmp_path
     refund = FakeRazorpay.current.refunds
     assert len(refund) == 1 and refund[0]["receipt"] == cancelled["refund_ref"]
     assert refund[0]["amount"] == round(float(data["total_amount"]) * 100)
-    assert len(list(tmp_path.glob("*.eml"))) == 2
+    # One of each: ticket confirmation, payment receipt, cancellation, refund confirmation.
+    kinds = sorted(path.name.split("-")[1] for path in tmp_path.glob("*.eml"))
+    assert kinds == ["booking_cancelled", "booking_confirmed", "payment_receipt", "refund_status"]
     seat = next(s for s in client.get(f"/shows/{show['id']}/seats").json()["seats"] if s["id"] == show["seats"][0])
     assert seat["status"] == "AVAILABLE"
     again = client.post(f"/bookings/{ref}/cancel", json={"email": show["email"]})
@@ -199,7 +201,8 @@ def test_cancellation_unknown_wrong_email_cutoff_and_email_failure(client, show,
     assert response.status_code == 409
     assert response.json() == {"detail": "Bookings can only be cancelled up to 1440 hours before the show"}
     monkeypatch.setattr(settings, "cancel_cutoff_minutes", 120)
-    monkeypatch.setattr("app.email.send_cancellation", lambda *args: 1 / 0)   # moved to app/cancellation.py
+    # A broken email step (here: queuing the cancellation email) never undoes the cancellation.
+    monkeypatch.setattr("app.notifications.queue_cancellation", lambda *args, **kwargs: 1 / 0)
     assert client.post(f"/bookings/{ref}/cancel", json={"email": show["email"]}).status_code == 200
     assert client.get(f"/bookings/{ref}").json()["status"] == "CANCELLED"
 

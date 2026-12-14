@@ -55,7 +55,9 @@ def test_failed_payment_can_be_retried_and_replays_are_harmless(client, show, ga
     assert _return(client, gateway.callback(gateway.link_for(txnid)["id"])).status_code == 303
     body, headers = gateway.webhook(txnid)
     assert client.post("/payments/razorpay/webhook", content=body, headers=headers).json() == {"status": "ok"}
-    assert len(list(tmp_path.glob("*.eml"))) == 1 and gateway.refunds == []
+    # Replays send nothing twice: exactly one confirmation and one receipt.
+    kinds = sorted(path.name.split("-")[1] for path in tmp_path.glob("*.eml"))
+    assert kinds == ["booking_confirmed", "payment_receipt"] and gateway.refunds == []
     assert client.post(f"/bookings/{ref}/payment").json() == {"detail": "This booking is already paid"}
 
 

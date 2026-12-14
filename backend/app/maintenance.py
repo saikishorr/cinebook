@@ -1,4 +1,5 @@
-"""Background housekeeping in the API process: check unfinished payments, expire unpaid bookings, retry refunds."""
+"""Background housekeeping in the API process: check unfinished payments, expire unpaid bookings, retry refunds,
+queue show reminders and deliver (or retry) queued emails."""
 import logging
 import threading
 
@@ -8,10 +9,13 @@ logger = logging.getLogger(__name__)
 
 
 def run_once() -> None:
+    from app.mail import deliver_due
+    from app.notifications import queue_due_reminders
     from app.payments import process_refunds, reconcile_payments
     from app.queue import sweep_local
     # Order matters: a payment that did succeed must confirm its booking before the sweep expires it.
-    for step in (reconcile_payments, sweep_local, process_refunds):
+    # Emails go last: they pick up everything the earlier steps queued, plus retries that are due.
+    for step in (reconcile_payments, sweep_local, process_refunds, queue_due_reminders, deliver_due):
         try:
             step()
         except Exception:

@@ -14,7 +14,7 @@ from app import email
 from app.seat_layouts import LAYOUT_ROOT, build_seats, load_layout, select_layout, validate_layout
 from tests.test_cinema_import import importer
 from tests.test_local_contract import show as show
-from tests.conftest import free_start, pay
+from tests.conftest import free_start, outbox_text, pay
 from tests.test_migrations import isolated_schema as isolated_schema
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -178,7 +178,7 @@ def test_recliner_local_flow_geometry_sections_prices_email_sms(client,large_sho
     booking = client.get('/bookings/'+response.json()['booking_ref']).json()
     assert booking['status'] == 'CONFIRMED' and booking['total_amount'] == '630.00'
     assert booking['seats'][0]['seat_type'] == 'RECLINER' and booking['seats'][0]['price'] == '630.00'
-    content = BytesParser(policy=policy.default).parsebytes(next(tmp_path.glob('*.eml')).read_bytes()).get_content()
+    content = outbox_text(next(tmp_path.glob('*-booking_confirmed-*.eml')))
     assert 'Recliner' in content and '630.00' in content and 'DEMO' not in content
     with psycopg.connect(database_url,row_factory=dict_row) as conn:
         sms = conn.execute("SELECT body FROM sms_messages WHERE booking_id=(SELECT id FROM bookings WHERE booking_ref=%s)", (booking['booking_ref'],)).fetchone()['body']

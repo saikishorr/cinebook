@@ -494,7 +494,7 @@ def cancel_show(show_id: int, body: CancelRequest, admin=Depends(require_permiss
                      cancelled_bookings=[b["booking_ref"] for b in affected])
     connection.commit()
     for booking in affected:
-        email_cancellation(connection, booking["booking_ref"], show_id)
+        email_cancellation(connection, booking["booking_ref"], show_id, show_cancelled=True, reason=body.reason)
     show_row = _show_rows(connection.execute(f"{_SHOW_SELECT} WHERE s.id = %s", (show_id,)).fetchall())[0]
     return {"show": show_row, "cancelled_bookings": len(affected)}
 

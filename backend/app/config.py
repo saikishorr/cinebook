@@ -49,6 +49,33 @@ class Settings(BaseSettings):
     chat_max_output_tokens: int = 300
     chat_messages_per_hour: int = 30       # per chat link
     chat_history_turns: int = 8            # earlier messages sent to the model for context
+    # ---------------------------------------------------------------- email (see docs/EMAIL.md)
+    # Master switch. false = nothing is queued or sent.
+    email_enabled: bool = True
+    # outbox = demo: write .eml files to backend/outbox/ (no email leaves the machine)
+    # smtp   = live: send through an SMTP server (Gmail: smtp.gmail.com:587 STARTTLS + App Password)
+    # ses    = live: Amazon SES API (needs boto3 and AWS credentials; SES SMTP works through "smtp" too)
+    email_provider: str = "outbox"
+    email_from_name: str = "CineBook"
+    email_from_address: str = ""           # empty = SMTP_USERNAME, then SENDER_EMAIL
+    email_reply_to: str = ""
+    # Demo safety net for a live provider: when set, every email goes to this address instead
+    # (the real recipient is named in the subject). Empty = deliver to the real recipients.
+    email_redirect_to: str = ""
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""                # secret: backend/.env or the server's environment only
+    smtp_use_tls: bool = True              # STARTTLS on port 587
+    smtp_use_ssl: bool = False             # implicit TLS on port 465 (instead of STARTTLS)
+    smtp_timeout: int = 30                 # seconds for connect, login and send
+    ses_region: str = "ap-south-1"
+    email_max_attempts: int = 5            # then FAILED (an administrator can retry it)
+    # thread = send right after commit in a background thread (the maintenance loop retries the rest);
+    # inline = send in the request (tests); queue = only the maintenance loop sends.
+    email_dispatch: str = "thread"
+    admin_alert_emails: str = ""           # comma-separated; super admins with an email are added
+    reminder_hours_before: int = 3         # upcoming-show reminder; 0 = off
     model_config = SettingsConfigDict(env_file=Path(__file__).resolve().parents[1] / ".env", env_file_encoding="utf-8", extra="ignore")
 
     @model_validator(mode="after")
@@ -60,6 +87,31 @@ class Settings(BaseSettings):
         if not 0 <= self.advance_booking_days <= 90:
             raise ValueError("ADVANCE_BOOKING_DAYS must be between 0 and 90")
         return self
+
+    @field_validator("email_provider", "email_dispatch")
+    @classmethod
+    def lower_choice(cls, value: str) -> str:
+        return value.strip().lower()
+
+    @model_validator(mode="after")
+    def validate_email(self):
+        if self.email_provider not in ("outbox", "smtp", "ses"):
+            raise ValueError("EMAIL_PROVIDER must be outbox, smtp or ses")
+        if self.email_dispatch not in ("thread", "inline", "queue"):
+            raise ValueError("EMAIL_DISPATCH must be thread, inline or queue")
+        if self.smtp_use_tls and self.smtp_use_ssl:
+            raise ValueError("Choose SMTP_USE_TLS (STARTTLS, port 587) or SMTP_USE_SSL (port 465), not both")
+        if not 1 <= self.email_max_attempts <= 20 or not 5 <= self.smtp_timeout <= 120:
+            raise ValueError("EMAIL_MAX_ATTEMPTS must be 1-20 and SMTP_TIMEOUT 5-120 seconds")
+        return self
+
+    @property
+    def sender_address(self) -> str:
+        return (self.email_from_address or self.smtp_username or self.sender_email).strip()
+
+    @property
+    def admin_alert_list(self) -> list[str]:
+        return [a.strip() for a in self.admin_alert_emails.split(",") if a.strip()]
 
     @property
     def payments_configured(self) -> bool:

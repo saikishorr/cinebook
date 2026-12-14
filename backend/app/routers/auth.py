@@ -1,8 +1,13 @@
 """Customer accounts: sign up, sign in, profile, and the customer's own bookings.
 
 POST /auth/register   POST /auth/login   POST /auth/logout   GET|PATCH /auth/me
+POST /auth/verify-email/send   POST /auth/verify-email   (6-digit code by email)
+POST /auth/password/forgot     POST /auth/password/reset (6-digit code by email)
 GET  /me/bookings     POST /me/bookings/{ref}/cancel
 """
+import hashlib
+import hmac
+import secrets
 import logging
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -14,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from app.admin_auth import hash_password, verify_password
 from app.cancellation import cancel_booking_row, email_cancellation
+from app import mail, notifications
 from app.config import settings
 from app.db import get_connection
 from app.models import BookingDetails, CreateBookingRequest
@@ -25,6 +31,9 @@ router = APIRouter(tags=["customer accounts"])
 logger = logging.getLogger(__name__)
 login_failures = SlidingWindowLimiter(10, 15 * 60)
 signups = SlidingWindowLimiter(10, 60 * 60)
+code_requests = SlidingWindowLimiter(5, 60 * 60)        # codes emailed per account (and per network) per hour
+code_checks = SlidingWindowLimiter(20, 15 * 60)
+CODE_ATTEMPTS = 5
 EMAIL_PATTERN = CreateBookingRequest.model_fields["email"].metadata[0].pattern
 
 
@@ -51,6 +60,7 @@ class UserProfile(BaseModel):
     email: str
     phone: str | None
     created_at: datetime
+    email_verified: bool = False
 
 
 class AuthResponse(BaseModel):
@@ -85,7 +95,8 @@ def _clean_phone(raw: str | None) -> str | None:
 
 def _profile(user: dict) -> dict:
     zone = ZoneInfo(settings.app_timezone)
-    return {key: user[key] for key in ("id", "full_name", "email", "phone")} | {"created_at": user["created_at"].astimezone(zone)}
+    return {key: user[key] for key in ("id", "full_name", "email", "phone")} | {
+        "created_at": user["created_at"].astimezone(zone), "email_verified": user.get("email_verified_at") is not None}
 
 
 def _session_response(connection, user: dict) -> dict:
@@ -103,13 +114,18 @@ def register(body: RegisterRequest, request: Request, connection: Connection = D
     try:
         with connection.transaction(), connection.cursor() as cursor:
             cursor.execute("""INSERT INTO users (full_name, email, phone, password_hash) VALUES (%s, %s, %s, %s)
-                              RETURNING id, full_name, email, phone, created_at""",
+                              RETURNING id, full_name, email, phone, created_at, email_verified_at""",
                            (body.full_name.strip(), body.email.strip(), phone, hash_password(body.password)))
             user = cursor.fetchone()
+            # Welcome email and a verification code, queued with the account (an email problem never blocks sign-up).
+            email_ids = _queue_safely(connection, lambda: notifications.queue_welcome(connection, user["id"], user["full_name"], user["email"])
+                                      + _new_code(connection, user, "VERIFY_EMAIL"))
     except UniqueViolation:
         raise HTTPException(status_code=409, detail="An account with this email already exists. Please sign in.") from None
     logger.info("Customer account created user_id=%s", user["id"])
-    return _session_response(connection, user)
+    response = _session_response(connection, user)
+    mail.dispatch(email_ids)
+    return response
 
 
 @router.post("/auth/login", response_model=AuthResponse)
@@ -118,7 +134,7 @@ def login(body: LoginRequest, request: Request, connection: Connection = Depends
     if login_failures.blocked(key):
         raise HTTPException(status_code=429, detail="Too many attempts. Please try again in 15 minutes.")
     with connection.cursor() as cursor:
-        cursor.execute("""SELECT id, full_name, email, phone, created_at, password_hash, is_blocked FROM users
+        cursor.execute("""SELECT id, full_name, email, phone, created_at, password_hash, is_blocked, email_verified_at FROM users
                           WHERE lower(email) = lower(%s)""", (body.email.strip(),))
         user = cursor.fetchone()
     # verify_password costs the same for unknown emails, so timing does not reveal who has an account.
@@ -128,6 +144,122 @@ def login(body: LoginRequest, request: Request, connection: Connection = Depends
     if user["is_blocked"]:
         raise HTTPException(status_code=403, detail="This account has been blocked. Please contact CineBook support.")
     return _session_response(connection, user)
+
+
+# ---------------------------------------------------------------- one-time codes
+def _hash_code(code: str) -> str:
+    return hashlib.sha256(f"cinebook-code:{code}".encode()).hexdigest()
+
+
+def _queue_safely(connection, build) -> list[int]:
+    """Queue emails inside a savepoint: a problem is logged and never undoes the caller's work."""
+    try:
+        with connection.transaction():
+            return build()
+    except Exception:
+        logger.exception("Could not queue account email")
+        return []
+
+
+def _new_code(connection, user, purpose: str) -> list[int]:
+    """Replace any open code for this purpose with a new 6-digit code (hashed) and queue its email."""
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    with connection.transaction():
+        connection.execute("""UPDATE user_email_codes SET used_at = now()
+                              WHERE user_id = %s AND purpose = %s AND used_at IS NULL""", (user["id"], purpose))
+        row = connection.execute("""INSERT INTO user_email_codes (user_id, purpose, code_hash, expires_at)
+                                    VALUES (%s, %s, %s, now() + make_interval(mins => %s)) RETURNING id""",
+                                 (user["id"], purpose, _hash_code(code), notifications.CODE_MINUTES)).fetchone()
+        return notifications.queue_code(connection, purpose, user["id"], user["full_name"], user["email"], code, row["id"])
+
+
+def _check_code(connection, user_id: int, purpose: str, code: str) -> bool:
+    """True once for the right, unexpired, unused code; each wrong guess counts, 5 per code."""
+    with connection.transaction():
+        row = connection.execute("""SELECT id, code_hash, attempts FROM user_email_codes
+                                    WHERE user_id = %s AND purpose = %s AND used_at IS NULL AND expires_at > now()
+                                    ORDER BY id DESC LIMIT 1 FOR UPDATE""", (user_id, purpose)).fetchone()
+        if row is None or row["attempts"] >= CODE_ATTEMPTS:
+            return False
+        if not hmac.compare_digest(row["code_hash"], _hash_code(code.strip())):
+            connection.execute("UPDATE user_email_codes SET attempts = attempts + 1 WHERE id = %s", (row["id"],))
+            return False
+        connection.execute("UPDATE user_email_codes SET used_at = now() WHERE id = %s", (row["id"],))
+        return True
+
+
+class CodeBody(BaseModel):
+    code: str = Field(pattern=r"^\s*\d{6}\s*$")
+
+
+class ForgotBody(BaseModel):
+    email: str = Field(max_length=254)
+
+
+class ResetBody(BaseModel):
+    email: str = Field(max_length=254)
+    code: str = Field(pattern=r"^\s*\d{6}\s*$")
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+@router.post("/auth/verify-email/send", status_code=202)
+def send_verification(request: Request, user=Depends(require_user), connection: Connection = Depends(get_connection)):
+    if user.get("email_verified_at"):
+        return {"status": "already_verified"}
+    if not code_requests.allow(f"verify:{user['id']}"):
+        raise HTTPException(status_code=429, detail="Too many codes requested. Please try again later.")
+    ids = _new_code(connection, user, "VERIFY_EMAIL")
+    connection.commit()
+    mail.dispatch(ids)
+    return {"status": "sent"}
+
+
+@router.post("/auth/verify-email", response_model=UserProfile)
+def verify_email(body: CodeBody, user=Depends(require_user), connection: Connection = Depends(get_connection)):
+    if not code_checks.allow(f"verify:{user['id']}"):
+        raise HTTPException(status_code=429, detail="Too many attempts. Please try again in 15 minutes.")
+    if not _check_code(connection, user["id"], "VERIFY_EMAIL", body.code):
+        connection.commit()
+        raise HTTPException(status_code=400, detail="That code is wrong or has expired. Request a new one.")
+    row = connection.execute("""UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = %s
+                                RETURNING id, full_name, email, phone, created_at, email_verified_at""", (user["id"],)).fetchone()
+    connection.commit()
+    return _profile(row)
+
+
+@router.post("/auth/password/forgot", status_code=202)
+def forgot_password(body: ForgotBody, request: Request, connection: Connection = Depends(get_connection)):
+    """Always the same answer, so it never reveals whether an account exists."""
+    answer = {"status": "If an account exists for this email, a reset code is on its way."}
+    if not code_requests.allow(f"forgot-ip:{client_key(request)}") or not code_requests.allow(f"forgot:{body.email.lower()}"):
+        return answer
+    user = connection.execute("""SELECT id, full_name, email FROM users WHERE lower(email) = lower(%s) AND NOT is_blocked""",
+                              (body.email.strip(),)).fetchone()
+    if user is None:
+        return answer
+    ids = _new_code(connection, user, "RESET_PASSWORD")
+    connection.commit()
+    mail.dispatch(ids)
+    return answer
+
+
+@router.post("/auth/password/reset", status_code=204)
+def reset_password(body: ResetBody, request: Request, connection: Connection = Depends(get_connection)):
+    if not code_checks.allow(f"reset:{body.email.lower()}") or not code_checks.allow(f"reset-ip:{client_key(request)}"):
+        raise HTTPException(status_code=429, detail="Too many attempts. Please try again in 15 minutes.")
+    user = connection.execute("SELECT id FROM users WHERE lower(email) = lower(%s) AND NOT is_blocked",
+                              (body.email.strip(),)).fetchone()
+    if user is None or not _check_code(connection, user["id"], "RESET_PASSWORD", body.code):
+        connection.commit()
+        raise HTTPException(status_code=400, detail="That code is wrong or has expired. Request a new one.")
+    with connection.transaction():
+        # Proving the code also proves the inbox: the email counts as verified. Every session is signed out.
+        connection.execute("""UPDATE users SET password_hash = %s, email_verified_at = COALESCE(email_verified_at, now())
+                              WHERE id = %s""", (hash_password(body.new_password), user["id"]))
+        connection.execute("DELETE FROM user_sessions WHERE user_id = %s", (user["id"],))
+    connection.commit()
+    logger.info("Password reset by email code user_id=%s", user["id"])
+    return Response(status_code=204)
 
 
 @router.post("/auth/logout", status_code=204)

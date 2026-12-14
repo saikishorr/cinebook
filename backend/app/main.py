@@ -5,7 +5,7 @@ from app.config import settings
 from app.db import create_pool
 from app.logging_config import configure_logging, RequestIdMiddleware
 from app.routers import movies, shows, holds, bookings, chat_links, demo_phone, help, chat
-from app.routers import cinemas, admin, admin_console, admin_venues, auth, payments, menus
+from app.routers import cinemas, admin, admin_console, admin_venues, admin_emails, auth, payments, menus
 from app.admin_auth import AdminNoCacheMiddleware
 
 @asynccontextmanager
@@ -43,6 +43,7 @@ app.include_router(cinemas.router, prefix=api_prefix)
 app.include_router(admin.router, prefix=api_prefix)
 app.include_router(admin_console.router, prefix=api_prefix)
 app.include_router(admin_venues.router, prefix=api_prefix)
+app.include_router(admin_emails.router, prefix=api_prefix)
 app.include_router(menus.router, prefix=api_prefix)
 app.include_router(auth.router, prefix=api_prefix)
 app.include_router(shows.router, prefix=api_prefix)

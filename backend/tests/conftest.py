@@ -41,6 +41,13 @@ def demo_settings(monkeypatch):
     monkeypatch.setattr(settings, "demo_phone_access_code", ACCESS_CODE)
     # Older booking tests predate customer accounts; tests/test_accounts.py switches login back on.
     monkeypatch.setattr(settings, "require_login_for_booking", False)
+    # Email: demo provider (.eml files) and delivery inside the request, so tests are deterministic and
+    # never contact a real mail server, whatever backend/.env says.
+    monkeypatch.setattr(settings, "email_enabled", True)
+    monkeypatch.setattr(settings, "email_provider", "outbox")
+    monkeypatch.setattr(settings, "email_dispatch", "inline")
+    monkeypatch.setattr(settings, "email_redirect_to", "")
+    monkeypatch.setattr(settings, "admin_alert_emails", "")
     chat_links.limiter.reset()
     demo_phone.failures.reset()
     bookings.lookup_limiter.reset()
@@ -229,3 +236,11 @@ def free_start(conn, screen_id, movie_id, start):
         if begin < candidate + length and candidate < end:
             candidate = end + timedelta(minutes=1, microseconds=start.microsecond)
     return candidate
+
+
+def outbox_text(path) -> str:
+    """The plain-text part of an .eml written by the demo email provider."""
+    from email import policy
+    from email.parser import BytesParser
+    message = BytesParser(policy=policy.default).parsebytes(path.read_bytes())
+    return message.get_body(("plain",)).get_content()

@@ -218,6 +218,18 @@ def apply_callback(params: dict) -> str | None:
         return row["booking_ref"] if row else None
 
 
+def queue_confirmation_emails(connection, booking_ref: str) -> list[int]:
+    """Queue the ticket and receipt emails in the confirming transaction, inside a savepoint:
+    an email problem is logged, never allowed to undo a paid booking."""
+    from app import notifications
+    try:
+        with connection.transaction():
+            return notifications.queue_booking_confirmed(connection, booking_ref)
+    except Exception:
+        logger.exception("Could not queue the confirmation emails for %s", booking_ref)
+        return []
+
+
 def _apply_result(params: dict, provider: str) -> str | None:
     """Apply a result whose origin has already been checked (read from Razorpay, or the test page's token)."""
     txnid = params.get("txnid", "")
@@ -226,6 +238,7 @@ def _apply_result(params: dict, provider: str) -> str | None:
     from app.queue import local_worker
     confirmed = None
     refund_payment = None
+    email_ids = []
     with _connect() as connection:
         with connection.transaction(), connection.cursor() as cursor:
             # Lock the booking before its payment, the same order cancellations use.
@@ -289,16 +302,18 @@ def _apply_result(params: dict, provider: str) -> str | None:
                         refund_payment = payment["id"]
                     else:
                         confirmed = result
+                        email_ids = queue_confirmation_emails(connection, ref)
                 else:
                     reason = ("Seats were no longer available after the payment window closed"
                               if booking["status"] == "FAILED" else f"Booking was {booking['status'].lower()}")
                     _queue_refund(cursor, payment["id"], ref, reason)
                     refund_payment = payment["id"]
     if confirmed:
-        from app.email import send_confirmation
+        from app import mail
         from app.holds import get_hold_store
+        # The emails were queued with the confirmation; now hand them to the sender (never raises).
         logger.info(local_worker().after_confirmation(confirmed, release_hold=get_hold_store().release_hold,
-                                                      send_email=send_confirmation))
+                                                      send_email=lambda booking, seats: mail.dispatch(email_ids)))
     if refund_payment:
         process_refunds(payment_id=refund_payment)
     return ref
@@ -367,8 +382,22 @@ def process_refunds(payment_id: int | None = None, booking_ref: str | None = Non
             connection.execute("""UPDATE bookings SET refund_status = %s
                                   WHERE id = %s AND refund_ref = %s AND refund_status IN ('PENDING', 'FAILED')""",
                                (new_status, row["booking_id"], row["refund_id"]))
+            if new_status in ("INITIATED", "FAILED"):
+                _refund_email(connection, row, new_status)
             done += new_status == "INITIATED"
     return done
+
+
+def _refund_email(connection, row, status) -> None:
+    """Tell the customer the refund went out (or that staff are on it). Never raises."""
+    from app import mail, notifications
+    try:
+        ref = connection.execute("SELECT booking_ref FROM bookings WHERE id = %s", (row["booking_id"],)).fetchone()["booking_ref"]
+        with connection.transaction():
+            ids = notifications.queue_refund(connection, ref, status, row["amount"], row["refund_id"])
+        mail.dispatch(ids)
+    except Exception:
+        logger.exception("Could not queue the refund email for %s", row["refund_id"])
 
 
 # ---------------------------------------------------------------- background reconciliation

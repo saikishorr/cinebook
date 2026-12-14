@@ -143,6 +143,7 @@ public class MainActivity extends Activity {
             String base = server.getText().toString().trim().replaceAll("/+$", "");
             String name = user.getText().toString().trim();
             String password = pass.getText().toString();
+            prefs.edit().putString("server", base).putString("username", name).apply();   // keep them if sign-in fails
             network.execute(() -> {
                 try {
                     JSONObject body = new JSONObject().put("username", name).put("password", password);
@@ -153,7 +154,7 @@ public class MainActivity extends Activity {
                             .putString("staff", reply.json.optString("full_name", name)).apply();
                     ui.post(() -> showHome(null));
                 } catch (Exception e) {
-                    ui.post(() -> showLogin(message(e)));
+                    ui.post(() -> showLogin(message(e) + "\n\nCheck the phone is on the same Wi-Fi as the server, and that the address opens in the phone's browser."));
                 }
             });
         });

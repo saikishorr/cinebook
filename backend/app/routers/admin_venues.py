@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app import audit
 from app.admin_auth import require_permission
+from app.admin_scope import cinema_of_menu_item, cinema_of_screen, ensure_cinema, require_all_cinemas
 from app.config import settings
 from app.db import get_connection
 from app.food import MENU_COLUMNS, menu_for_cinema
@@ -34,7 +35,9 @@ CITY_CENTRES = {"pune": (18.5204, 73.8567), "mumbai": (19.0760, 72.8777), "benga
 ScreenFormat = Literal["2D", "3D", "IMAX", "4DX", "ICE", "Dolby Atmos"]
 
 
-def _cinema(connection, cinema_id):
+def _cinema(connection, cinema_id, admin=None):
+    if admin is not None:
+        ensure_cinema(connection, admin, cinema_id)       # another theatre answers 404, like a missing one
     row = connection.execute(f"{_CINEMA_SELECT} WHERE ci.id = %s", (cinema_id,)).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="Theatre not found")
@@ -60,6 +63,7 @@ class TheatreCreate(BaseModel):
 def create_theatre(body: TheatreCreate, admin=Depends(require_permission("cinemas.manage")),
                    connection: Connection = Depends(get_connection)):
     """A new theatre starts switched off: add its screens (and menu), then switch it on."""
+    require_all_cinemas(connection, admin)               # a theatre-scoped manager cannot open new theatres
     city = _clean(body.city).title()
     latitude, longitude = body.latitude, body.longitude
     if latitude is None or longitude is None:
@@ -125,7 +129,7 @@ _SCREEN_SELECT = """SELECT sc.id, sc.cinema_id, sc.name, sc.format, sc.total_row
 @router.get("/cinemas/{cinema_id}/screens", response_model=list[AdminScreen])
 def list_screens(cinema_id: int, admin=Depends(require_permission("dashboard.view")),
                  connection: Connection = Depends(get_connection)):
-    _cinema(connection, cinema_id)
+    _cinema(connection, cinema_id, admin)
     return connection.execute(f"{_SCREEN_SELECT} WHERE sc.cinema_id = %s GROUP BY sc.id ORDER BY sc.name",
                               (cinema_id,)).fetchall()
 
@@ -134,7 +138,7 @@ def list_screens(cinema_id: int, admin=Depends(require_permission("dashboard.vie
 def create_screen(cinema_id: int, body: ScreenCreate, admin=Depends(require_permission("cinemas.manage")),
                   connection: Connection = Depends(get_connection)):
     """Add a screen and build its seat grid: rows x seats per row, rear rows Premium / Recliner."""
-    _cinema(connection, cinema_id)
+    _cinema(connection, cinema_id, admin)
     sections = {"R": body.regular_label.strip(), "P": body.premium_label.strip(), "L": body.recliner_label.strip()}
     try:
         with connection.transaction():
@@ -191,6 +195,7 @@ def create_show(body: ShowCreate, admin=Depends(require_permission("shows.manage
     """Schedule one show on one screen. Overlapping shows (running time + cleaning gap) are refused."""
     zone = ZoneInfo(settings.app_timezone)
     start = body.start_time if body.start_time.tzinfo else body.start_time.replace(tzinfo=zone)
+    ensure_cinema(connection, admin, cinema_of_screen(connection, body.screen_id), "Screen not found")
     if start <= datetime.now(timezone.utc):
         raise HTTPException(status_code=422, detail="Choose a start time in the future")
     try:
@@ -242,7 +247,7 @@ class MenuItemUpdate(BaseModel):
 @router.get("/cinemas/{cinema_id}/menu", response_model=list[MenuItem])
 def admin_menu(cinema_id: int, admin=Depends(require_permission("dashboard.view")),
                connection: Connection = Depends(get_connection)):
-    _cinema(connection, cinema_id)
+    _cinema(connection, cinema_id, admin)
     with connection.cursor() as cursor:
         return menu_for_cinema(cursor, cinema_id)
 
@@ -250,7 +255,7 @@ def admin_menu(cinema_id: int, admin=Depends(require_permission("dashboard.view"
 @router.post("/cinemas/{cinema_id}/menu", response_model=MenuItem, status_code=201)
 def add_menu_item(cinema_id: int, body: MenuItemCreate, admin=Depends(require_permission("cinemas.manage")),
                   connection: Connection = Depends(get_connection)):
-    _cinema(connection, cinema_id)
+    _cinema(connection, cinema_id, admin)
     try:
         with connection.transaction():
             item = connection.execute(
@@ -271,6 +276,7 @@ def add_menu_item(cinema_id: int, body: MenuItemCreate, admin=Depends(require_pe
 def update_menu_item(item_id: int, body: MenuItemUpdate, admin=Depends(require_permission("cinemas.manage")),
                      connection: Connection = Depends(get_connection)):
     """Edit an item or mark it out of stock. Old bookings keep the name and price they were booked at."""
+    ensure_cinema(connection, admin, cinema_of_menu_item(connection, item_id), "Menu item not found")
     changes = {key: _clean(value) for key, value in body.model_dump(exclude_unset=True).items()}
     if any(value is None for key, value in changes.items() if key != "description"):
         raise HTTPException(status_code=422, detail="Only the description can be cleared")

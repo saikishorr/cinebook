@@ -1,6 +1,6 @@
 # Audit remediation & Gmail SMTP — progress
 
-Next step: Stage 3 — theatre-scoped admin permissions (migration 019_admin_scope).
+Next step: Stage 4 — email platform: migration 020_email (email_messages outbox), app/mail package.
 
 Resume with: `continue — read PROGRESS_REMEDIATION.md and resume from "Next step".`
 Tests run against an isolated DB only (`cinebook_test`, built from db/schema.sql + db/seed.sql). Never against `moviebooking`.
@@ -23,7 +23,7 @@ Tests run against an isolated DB only (`cinebook_test`, built from db/schema.sql
 - [x] test_seat_layouts creates its own layout fixture
 
 ## Stage 3 — Theatre-scoped admin permissions
-- [ ] admin_user_cinemas; enforce on screens/menu/shows/cinema edit/show cancel; staff UI
+- [x] admin_user_cinemas + admin_users.all_cinemas/email (019); scope enforced on cinemas, screens, menus, shows, show cancel, bookings, dashboard; staff API + UI (Staff.jsx). Customers list stays global (customers are not theatre-owned). tests/test_admin_scope.py (3). 210 pass.
 
 ## Stage 4 — Email platform
 - [ ] email_messages outbox table (dedupe key, status, attempts, next_attempt_at, provider message id)

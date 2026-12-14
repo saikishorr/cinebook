@@ -53,7 +53,7 @@ def require_admin(credentials: HTTPAuthorizationCredentials | None = Depends(_be
         raise HTTPException(status_code=401, detail="Please sign in again")
     with connection.cursor() as cursor:
         # A disabled staff account loses access at once, even with a session still open.
-        cursor.execute("""SELECT au.id, au.username, au.role, au.full_name FROM admin_sessions s
+        cursor.execute("""SELECT au.id, au.username, au.role, au.full_name, au.all_cinemas FROM admin_sessions s
                           JOIN admin_users au ON au.id = s.admin_user_id
                           WHERE s.token_hash = %s AND s.expires_at > now() AND au.is_active""",
                        (token_hash(credentials.credentials),))

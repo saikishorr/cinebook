@@ -1,4 +1,5 @@
 DROP TABLE IF EXISTS booking_items CASCADE;
+DROP TABLE IF EXISTS admin_user_cinemas CASCADE;
 DROP TABLE IF EXISTS menu_items CASCADE;
 DROP TABLE IF EXISTS app_settings CASCADE;
 DROP TABLE IF EXISTS payments CASCADE;
@@ -710,3 +711,21 @@ UPDATE cinemas c SET is_active = TRUE
                 WHERE sc.cinema_id = c.id AND b.status IN ('PENDING', 'CONFIRMED')
                   AND s.status = 'SCHEDULED' AND s.start_time > now());
 
+
+
+-- ---------------------------------------------------------------- Theatre-scoped staff
+-- (identical to migrations/019_admin_scope.sql)
+-- Theatre-scoped staff: a MANAGER or SUPPORT account can be limited to chosen theatres.
+-- all_cinemas = TRUE keeps today's behaviour for existing staff; SUPER_ADMIN always has every theatre.
+-- email: where administrative alerts are sent (optional).
+ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS all_cinemas BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS email TEXT;
+ALTER TABLE admin_users DROP CONSTRAINT IF EXISTS admin_users_email_check;
+ALTER TABLE admin_users ADD CONSTRAINT admin_users_email_check
+    CHECK (email IS NULL OR email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$');
+CREATE TABLE IF NOT EXISTS admin_user_cinemas (
+    admin_user_id BIGINT NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+    cinema_id BIGINT NOT NULL REFERENCES cinemas(id) ON DELETE CASCADE,
+    PRIMARY KEY (admin_user_id, cinema_id)
+);
+CREATE INDEX IF NOT EXISTS idx_admin_user_cinemas_cinema ON admin_user_cinemas (cinema_id);

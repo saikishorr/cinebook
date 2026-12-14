@@ -22,6 +22,8 @@ from app.db import get_connection
 from app.models import BookingDetails
 from app.permissions import ROLE_LABELS, ROLES, permissions_for
 from app.scheduling import schedule_shows
+from app.admin_scope import (booking_scope_literal, cinema_of_booking, cinema_of_show, cinema_scope, ensure_cinema,
+                             scope_literal)
 
 router = APIRouter(prefix="/admin", tags=["admin console"])
 logger = logging.getLogger(__name__)
@@ -49,13 +51,15 @@ class AdminMe(BaseModel):
     role: str
     role_label: str
     permissions: list[str]
+    cinema_ids: list[int] | None = None       # None = every theatre
 
 
 @router.get("/me", response_model=AdminMe)
-def admin_me(admin=Depends(require_admin)):
+def admin_me(admin=Depends(require_admin), connection: Connection = Depends(get_connection)):
     role = admin.get("role") or "SUPER_ADMIN"
     return {"id": admin["id"], "username": admin["username"], "full_name": admin.get("full_name"), "role": role,
-            "role_label": ROLE_LABELS[role], "permissions": permissions_for(role)}
+            "role_label": ROLE_LABELS[role], "permissions": permissions_for(role),
+            "cinema_ids": cinema_scope(connection, admin)}
 
 
 # ---------------------------------------------------------------- dashboard
@@ -102,33 +106,37 @@ def dashboard(days: int = Query(7, ge=1, le=90), admin=Depends(require_permissio
     start, end = _day_range(first, today)
     today_start, _ = _day_range(today, today)
     q = lambda sql, params=(): connection.execute(sql, params).fetchone()  # noqa: E731
+    # A theatre-scoped account sees only its theatres' figures.
+    mine = booking_scope_literal(connection, admin, "b")
+    mine_ci = scope_literal(connection, admin, "ci.id")
 
-    confirmed = q("""SELECT count(*) AS bookings, COALESCE(sum(b.total_amount), 0) AS revenue,
+    confirmed = q(f"""SELECT count(*) AS bookings, COALESCE(sum(b.total_amount), 0) AS revenue,
                             COALESCE(sum((SELECT count(*) FROM booking_seats bs WHERE bs.booking_id = b.id)), 0) AS tickets
-                     FROM bookings b WHERE b.status = 'CONFIRMED' AND b.created_at >= %s AND b.created_at < %s""", (start, end))
-    today_row = q("""SELECT count(*) AS bookings, COALESCE(sum(b.total_amount), 0) AS revenue,
+                     FROM bookings b WHERE b.status = 'CONFIRMED' AND b.created_at >= %s AND b.created_at < %s AND {mine}""", (start, end))
+    today_row = q(f"""SELECT count(*) AS bookings, COALESCE(sum(b.total_amount), 0) AS revenue,
                             COALESCE(sum((SELECT count(*) FROM booking_seats bs WHERE bs.booking_id = b.id)), 0) AS tickets
-                     FROM bookings b WHERE b.status = 'CONFIRMED' AND b.created_at >= %s""", (today_start,))
-    cancelled = q("""SELECT count(*) AS n, COALESCE(sum(total_amount), 0) AS refunded FROM bookings
-                     WHERE status = 'CANCELLED' AND cancelled_at >= %s AND cancelled_at < %s""", (start, end))
+                     FROM bookings b WHERE b.status = 'CONFIRMED' AND b.created_at >= %s AND {mine}""", (today_start,))
+    cancelled = q(f"""SELECT count(*) AS n, COALESCE(sum(total_amount), 0) AS refunded FROM bookings b
+                     WHERE status = 'CANCELLED' AND cancelled_at >= %s AND cancelled_at < %s AND {mine}""", (start, end))
     # Occupancy of the coming week: booked seats / all seats, over scheduled shows at active cinemas.
-    occupancy = q("""SELECT COALESCE(sum(cap.seats), 0) AS capacity,
+    occupancy = q(f"""SELECT COALESCE(sum(cap.seats), 0) AS capacity,
                             COALESCE(sum((SELECT count(*) FROM booking_seats bs JOIN bookings b ON b.id = bs.booking_id
                                           WHERE bs.show_id = s.id AND b.status IN ('PENDING','CONFIRMED'))), 0) AS sold,
                             count(*) AS shows
                      FROM shows s JOIN screens sc ON sc.id = s.screen_id JOIN cinemas ci ON ci.id = sc.cinema_id
                      JOIN (SELECT screen_id, count(*) AS seats FROM seats GROUP BY screen_id) cap ON cap.screen_id = s.screen_id
-                     WHERE ci.is_active AND s.status = 'SCHEDULED' AND s.start_time > now() AND s.start_time < now() + interval '7 days'""")
-    counts = q("""SELECT (SELECT count(*) FROM movies WHERE is_active) AS films,
-                         (SELECT count(*) FROM cinemas WHERE is_active) AS cinemas,
+                     WHERE ci.is_active AND s.status = 'SCHEDULED' AND s.start_time > now() AND s.start_time < now() + interval '7 days'
+                       AND {mine_ci}""")
+    counts = q(f"""SELECT (SELECT count(*) FROM movies WHERE is_active) AS films,
+                         (SELECT count(*) FROM cinemas ci WHERE ci.is_active AND {mine_ci}) AS cinemas,
                          (SELECT count(*) FROM users) AS customers,
                          (SELECT count(*) FROM users WHERE created_at >= %s) AS new_customers""", (start,))
 
-    series = connection.execute("""
+    series = connection.execute(f"""
         SELECT d::date AS date, COALESCE(sum(b.total_amount), 0)::text AS revenue, count(b.id) AS bookings,
                COALESCE(sum((SELECT count(*) FROM booking_seats bs WHERE bs.booking_id = b.id)), 0) AS tickets
         FROM generate_series(%s::date, %s::date, interval '1 day') d
-        LEFT JOIN bookings b ON b.status = 'CONFIRMED' AND (b.created_at AT TIME ZONE %s)::date = d::date
+        LEFT JOIN bookings b ON b.status = 'CONFIRMED' AND (b.created_at AT TIME ZONE %s)::date = d::date AND {mine}
         GROUP BY d ORDER BY d""", (first, today, settings.app_timezone)).fetchall()
 
     def ranked(group_sql, name_sql):
@@ -136,17 +144,18 @@ def dashboard(days: int = Query(7, ge=1, le=90), admin=Depends(require_permissio
             SELECT {group_sql} AS id, {name_sql} AS name, count(bs.id) AS tickets, COALESCE(sum(bs.price), 0)::text AS revenue
             FROM bookings b JOIN booking_seats bs ON bs.booking_id = b.id JOIN shows s ON s.id = b.show_id
             JOIN movies m ON m.id = s.movie_id JOIN screens sc ON sc.id = s.screen_id JOIN cinemas ci ON ci.id = sc.cinema_id
-            WHERE b.status = 'CONFIRMED' AND b.created_at >= %s AND b.created_at < %s
+            WHERE b.status = 'CONFIRMED' AND b.created_at >= %s AND b.created_at < %s AND {mine}
             GROUP BY 1, 2 ORDER BY tickets DESC, revenue DESC LIMIT 5""", (start, end)).fetchall()
 
     statuses = {row["status"]: row["n"] for row in connection.execute(
-        "SELECT status, count(*) AS n FROM bookings WHERE created_at >= %s AND created_at < %s GROUP BY status", (start, end))}
-    recent = connection.execute("""
+        f"SELECT status, count(*) AS n FROM bookings b WHERE created_at >= %s AND created_at < %s AND {mine} GROUP BY status",
+        (start, end))}
+    recent = connection.execute(f"""
         SELECT b.booking_ref, b.status, COALESCE(b.customer_name, c.full_name) AS customer_name, m.title AS movie_title,
                ci.name AS cinema_name, b.total_amount::text AS total_amount, b.created_at
         FROM bookings b JOIN customers c ON c.id = b.customer_id JOIN shows s ON s.id = b.show_id
         JOIN movies m ON m.id = s.movie_id JOIN screens sc ON sc.id = s.screen_id JOIN cinemas ci ON ci.id = sc.cinema_id
-        ORDER BY b.created_at DESC LIMIT 8""").fetchall()
+        WHERE {mine_ci} ORDER BY b.created_at DESC LIMIT 8""").fetchall()
     for row in recent:
         row["created_at"] = _local(row["created_at"])
 
@@ -206,7 +215,7 @@ def list_bookings(q: str | None = Query(None, max_length=100), status: BookingSt
                   cinema_id: int | None = None, show_date: date | None = Query(None, alias="date"),
                   limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0),
                   admin=Depends(require_permission("bookings.view")), connection: Connection = Depends(get_connection)):
-    where, params = ["TRUE"], []
+    where, params = [scope_literal(connection, admin, "ci.id")], []
     if q and q.strip():
         needle = f"%{q.strip()}%"
         where.append("(b.booking_ref ILIKE %s OR c.email ILIKE %s OR COALESCE(b.customer_name, c.full_name) ILIKE %s)")
@@ -245,6 +254,7 @@ def _admin_booking(connection, booking_ref):
 @router.get("/bookings/{booking_ref}", response_model=AdminBookingDetail)
 def read_booking(booking_ref: str, admin=Depends(require_permission("bookings.view")),
                  connection: Connection = Depends(get_connection)):
+    ensure_cinema(connection, admin, cinema_of_booking(connection, booking_ref), "Booking not found")
     return _admin_booking(connection, booking_ref)
 
 
@@ -252,6 +262,7 @@ def read_booking(booking_ref: str, admin=Depends(require_permission("bookings.vi
 def cancel_booking(booking_ref: str, body: CancelRequest, admin=Depends(require_permission("bookings.cancel")),
                    connection: Connection = Depends(get_connection)):
     """Staff may cancel and refund at any time (no 2-hour cutoff), e.g. for a complaint at the box office."""
+    ensure_cinema(connection, admin, cinema_of_booking(connection, booking_ref), "Booking not found")
     with connection.transaction(), connection.cursor() as cursor:
         cursor.execute("SELECT id, status, show_id FROM bookings WHERE booking_ref = %s FOR UPDATE", (booking_ref,))
         booking = cursor.fetchone()
@@ -368,12 +379,15 @@ _CINEMA_SELECT = """SELECT ci.id, ci.name, ci.chain, ci.area, ci.city, ci.addres
 @router.get("/cinemas", response_model=list[AdminCinema])
 def list_cinemas(admin=Depends(require_permission("dashboard.view")), connection: Connection = Depends(get_connection)):
     # The curated Pune cinemas (and anything active); old OpenStreetMap imports stay hidden.
-    return connection.execute(f"{_CINEMA_SELECT} WHERE ci.source_key IS NOT NULL OR ci.is_active ORDER BY ci.is_active DESC, ci.name").fetchall()
+    mine = scope_literal(connection, admin, "ci.id")
+    return connection.execute(f"""{_CINEMA_SELECT} WHERE (ci.source_key IS NOT NULL OR ci.is_active) AND {mine}
+                                  ORDER BY ci.is_active DESC, ci.name""").fetchall()
 
 
 @router.patch("/cinemas/{cinema_id}", response_model=AdminCinema)
 def update_cinema(cinema_id: int, body: CinemaUpdate, admin=Depends(require_permission("cinemas.manage")),
                   connection: Connection = Depends(get_connection)):
+    ensure_cinema(connection, admin, cinema_id, "Cinema not found")
     try:
         with connection.transaction():
             connection.execute("SELECT pg_advisory_xact_lock(641902109)")
@@ -447,6 +461,7 @@ def _show_rows(rows):
 @router.get("/shows", response_model=list[AdminShow])
 def list_shows(cinema_id: int, show_date: date = Query(alias="date"), admin=Depends(require_permission("dashboard.view")),
                connection: Connection = Depends(get_connection)):
+    ensure_cinema(connection, admin, cinema_id)
     start, end = _day_range(show_date, show_date)
     return _show_rows(connection.execute(
         f"{_SHOW_SELECT} WHERE sc.cinema_id = %s AND s.start_time >= %s AND s.start_time < %s ORDER BY sc.name, s.start_time",
@@ -457,6 +472,7 @@ def list_shows(cinema_id: int, show_date: date = Query(alias="date"), admin=Depe
 def cancel_show(show_id: int, body: CancelRequest, admin=Depends(require_permission("shows.manage")),
                 connection: Connection = Depends(get_connection)):
     """Cancel a show (e.g. projector failure): every booking on it is cancelled and refunded, and it cannot be booked again."""
+    ensure_cinema(connection, admin, cinema_of_show(connection, show_id), "Show not found")
     with connection.transaction(), connection.cursor() as cursor:
         cursor.execute("SELECT id, status, start_time FROM shows WHERE id = %s FOR UPDATE", (show_id,))
         show = cursor.fetchone()
@@ -493,6 +509,12 @@ class StaffRow(BaseModel):
     is_active: bool
     created_at: datetime
     last_login_at: datetime | None
+    email: str | None = None
+    all_cinemas: bool = True
+    cinema_ids: list[int] = []
+
+
+_EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 
 
 class StaffCreate(BaseModel):
@@ -500,6 +522,9 @@ class StaffCreate(BaseModel):
     full_name: str = Field(min_length=2, max_length=100)
     role: Literal["SUPER_ADMIN", "MANAGER", "SUPPORT"]
     password: str = Field(min_length=8, max_length=128)
+    email: str | None = Field(default=None, max_length=254, pattern=_EMAIL)
+    # None or omitted = every theatre; a list = only these theatres (not for super admins).
+    cinema_ids: list[int] | None = None
 
 
 class StaffUpdate(BaseModel):
@@ -507,11 +532,35 @@ class StaffUpdate(BaseModel):
     role: Literal["SUPER_ADMIN", "MANAGER", "SUPPORT"] | None = None
     is_active: bool | None = None
     password: str | None = Field(default=None, min_length=8, max_length=128)
+    email: str | None = Field(default=None, max_length=254, pattern=_EMAIL)
+    all_cinemas: bool | None = None
+    cinema_ids: list[int] | None = None
+
+
+def _set_staff_cinemas(connection, staff_id, role, all_cinemas, cinema_ids):
+    """Store which theatres a staff account covers. Super admins always cover every theatre."""
+    if role == "SUPER_ADMIN" and (all_cinemas is False or cinema_ids):
+        raise HTTPException(status_code=422, detail="A super admin always covers every theatre")
+    if cinema_ids is not None:
+        ids = sorted(set(cinema_ids))
+        found = connection.execute("SELECT count(*) AS n FROM cinemas WHERE id = ANY(%s)", (ids,)).fetchone()["n"]
+        if found != len(ids):
+            raise HTTPException(status_code=422, detail="Unknown theatre in the list")
+        connection.execute("DELETE FROM admin_user_cinemas WHERE admin_user_id = %s", (staff_id,))
+        for cinema_id in ids:
+            connection.execute("INSERT INTO admin_user_cinemas (admin_user_id, cinema_id) VALUES (%s, %s)", (staff_id, cinema_id))
+        if all_cinemas is None:
+            all_cinemas = False
+    if all_cinemas is not None:
+        connection.execute("UPDATE admin_users SET all_cinemas = %s WHERE id = %s", (all_cinemas, staff_id))
 
 
 def _staff(connection, where="", params=()):
-    rows = connection.execute(f"""SELECT id, username, full_name, role, is_active, created_at, last_login_at FROM admin_users
-                                  {where} ORDER BY is_active DESC, username""", params).fetchall()
+    rows = connection.execute(f"""SELECT id, username, full_name, role, is_active, created_at, last_login_at, email,
+                                         role = 'SUPER_ADMIN' OR all_cinemas AS all_cinemas,
+                                         ARRAY(SELECT cinema_id FROM admin_user_cinemas x WHERE x.admin_user_id = admin_users.id
+                                               ORDER BY cinema_id) AS cinema_ids
+                                  FROM admin_users {where} ORDER BY is_active DESC, username""", params).fetchall()
     for row in rows:
         row["role_label"] = ROLE_LABELS.get(row["role"], row["role"])
         row["created_at"], row["last_login_at"] = _local(row["created_at"]), _local(row["last_login_at"])
@@ -530,10 +579,13 @@ def create_staff(body: StaffCreate, admin=Depends(require_permission("staff.mana
         raise HTTPException(status_code=422, detail="Username may use letters, numbers, dots, dashes and underscores only")
     try:
         with connection.transaction():
-            row = connection.execute("""INSERT INTO admin_users (username, full_name, role, password_hash)
-                                        VALUES (%s, %s, %s, %s) RETURNING id""",
-                                     (body.username, body.full_name.strip(), body.role, hash_password(body.password))).fetchone()
-            audit.record(connection, admin, "staff.create", "admin_user", row["id"], username=body.username, role=body.role)
+            row = connection.execute("""INSERT INTO admin_users (username, full_name, role, password_hash, email)
+                                        VALUES (%s, %s, %s, %s, %s) RETURNING id""",
+                                     (body.username, body.full_name.strip(), body.role, hash_password(body.password),
+                                      body.email)).fetchone()
+            _set_staff_cinemas(connection, row["id"], body.role, None, body.cinema_ids)
+            audit.record(connection, admin, "staff.create", "admin_user", row["id"], username=body.username, role=body.role,
+                         cinema_ids=body.cinema_ids)
     except UniqueViolation:
         raise HTTPException(status_code=409, detail="That username is already taken") from None
     connection.commit()
@@ -557,7 +609,8 @@ def update_staff(staff_id: int, body: StaffUpdate, admin=Depends(require_permiss
             if others == 0:
                 raise HTTPException(status_code=409, detail="CineBook must keep at least one active super admin")
         sets, params, changes = [], [], {}
-        for column, value in (("full_name", body.full_name and body.full_name.strip()), ("role", body.role), ("is_active", body.is_active)):
+        for column, value in (("full_name", body.full_name and body.full_name.strip()), ("role", body.role),
+                              ("is_active", body.is_active), ("email", body.email)):
             if value is not None:
                 sets.append(f"{column} = %s")
                 params.append(value)
@@ -566,10 +619,17 @@ def update_staff(staff_id: int, body: StaffUpdate, admin=Depends(require_permiss
             sets.append("password_hash = %s")
             params.append(hash_password(body.password))
             changes["password"] = "reset"
-        if not sets:
+        scope_change = body.all_cinemas is not None or body.cinema_ids is not None
+        if not sets and not scope_change:
             raise HTTPException(status_code=422, detail="Nothing to change")
-        connection.execute(f"UPDATE admin_users SET {', '.join(sets)} WHERE id = %s", params + [staff_id])
-        if body.password or body.is_active is False or body.role:
+        if sets:
+            connection.execute(f"UPDATE admin_users SET {', '.join(sets)} WHERE id = %s", params + [staff_id])
+        if scope_change or role == "SUPER_ADMIN":
+            _set_staff_cinemas(connection, staff_id, role,
+                               True if role == "SUPER_ADMIN" and not scope_change else body.all_cinemas, body.cinema_ids)
+            if scope_change:
+                changes["all_cinemas"], changes["cinema_ids"] = body.all_cinemas, body.cinema_ids
+        if body.password or body.is_active is False or body.role or scope_change:
             connection.execute("DELETE FROM admin_sessions WHERE admin_user_id = %s AND token_hash <> %s",
                                (staff_id, admin["token_hash"]))   # new rights take effect at the next sign-in
         audit.record(connection, admin, "staff.update", "admin_user", staff_id, **changes)

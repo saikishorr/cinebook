@@ -210,3 +210,6 @@
 .admin-badge-inline{display:block;color:#edba61;font-size:11px}
 .admin-table td small{display:block;color:#a5a39d}
 .row-actions{display:flex;gap:12px;justify-content:flex-end;flex-wrap:wrap}
+
+.theatre-access { display: grid; gap: 4px; max-height: 220px; overflow: auto; }
+.theatre-access label { display: flex; gap: 6px; align-items: center; font-size: 0.85rem; }

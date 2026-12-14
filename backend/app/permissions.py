@@ -6,7 +6,7 @@ SUPPORT      helps customers: sees the dashboard, bookings and customers, and ca
 """
 ROLES = ("SUPER_ADMIN", "MANAGER", "SUPPORT")
 
-_SUPPORT = {"dashboard.view", "bookings.view", "bookings.cancel", "customers.view"}
+_SUPPORT = {"dashboard.view", "bookings.view", "tickets.scan", "bookings.cancel", "customers.view"}
 _MANAGER = _SUPPORT | {"films.manage", "cinemas.manage", "shows.manage", "customers.block"}
 _SUPER_ADMIN = _MANAGER | {"staff.manage", "audit.view", "settings.manage", "emails.manage"}
 

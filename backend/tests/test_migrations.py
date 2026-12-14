@@ -56,7 +56,7 @@ def test_upgrade_matches_fresh_and_preserves_data(isolated_schema):
 def test_new_migrations_down_then_up(isolated_schema):
     conn = isolated_schema
     conn.execute((ROOT / "db/schema.sql").read_text())
-    for name in ("021_venue_admin", "020_email", "019_admin_scope", "018_integrity", "017_razorpay", "016_theatres_food", "012_admin_sessions", "011_seat_layouts", "010_cinema_source", "009_cinemas", "008_movie_tmdb", "007_schema_migrations", "006_booking_cancellation", "005_movie_details", "004_seat_holds"):
+    for name in ("022_ticket_checkin", "021_venue_admin", "020_email", "019_admin_scope", "018_integrity", "017_razorpay", "016_theatres_food", "012_admin_sessions", "011_seat_layouts", "010_cinema_source", "009_cinemas", "008_movie_tmdb", "007_schema_migrations", "006_booking_cancellation", "005_movie_details", "004_seat_holds"):
         conn.execute((ROOT / f"db/migrations/{name}_down.sql").read_text())
     assert conn.execute("SELECT to_regclass('seat_holds')").fetchone() == (None,)
     _setup_module().apply_migrations(conn)

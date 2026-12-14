@@ -1,0 +1,5 @@
+BEGIN;
+
+ALTER TABLE bookings DROP COLUMN IF EXISTS checked_in_by, DROP COLUMN IF EXISTS checked_in_at;
+
+COMMIT;

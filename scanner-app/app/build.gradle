@@ -1,0 +1,31 @@
+plugins { id "com.android.application" }
+
+android {
+    namespace "com.cinebook.scanner"
+    compileSdk 36
+    defaultConfig {
+        applicationId "com.cinebook.scanner"
+        minSdk 24
+        targetSdk 36
+        versionCode 1
+        versionName "1.0"
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt")
+            // Signed with the local debug key so the APK installs directly; use your own key for the Play Store.
+            signingConfig signingConfigs.debug
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // Google's code scanner: the camera screen comes from Play services, so the app needs no camera permission.
+    implementation "com.google.android.gms:play-services-code-scanner:16.1.0"
+}

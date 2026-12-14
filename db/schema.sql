@@ -839,3 +839,8 @@ BEGIN
     END IF;
     RETURN NEW;
 END $$;
+
+-- 022_ticket_checkin
+ALTER TABLE bookings
+    ADD COLUMN IF NOT EXISTS checked_in_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS checked_in_by BIGINT REFERENCES admin_users(id) ON DELETE SET NULL;

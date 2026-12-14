@@ -85,15 +85,22 @@ class SmtpProvider:
                 if settings.smtp_use_tls:
                     server.starttls(context=context)
                     server.ehlo()
+        except (smtplib.SMTPException, OSError, socket.timeout, ssl.SSLError) as error:
+            raise TemporaryFailure(f"Cannot reach {settings.smtp_host}:{settings.smtp_port}: "
+                                   f"{type(error).__name__}: {error}") from None
+        try:
             server.login(settings.smtp_username, settings.smtp_password)
             return server
         except smtplib.SMTPAuthenticationError as error:
             # Never include the password; Gmail's reply names the problem (e.g. 535 5.7.8 BadCredentials).
             raise TemporaryFailure(f"SMTP login refused ({error.smtp_code}): check SMTP_USERNAME and the App Password "
                                    f"({_reply(error)})") from None
-        except (smtplib.SMTPException, OSError, socket.timeout, ssl.SSLError) as error:
-            raise TemporaryFailure(f"Cannot reach {settings.smtp_host}:{settings.smtp_port}: "
-                                   f"{type(error).__name__}: {error}") from None
+        except smtplib.SMTPServerDisconnected:
+            # Gmail often just hangs up on a wrong App Password instead of answering 535.
+            raise TemporaryFailure("SMTP login failed: the server closed the connection during sign-in. Check "
+                                   "SMTP_USERNAME and the 16-letter App Password (2-Step Verification must be on).") from None
+        except (smtplib.SMTPException, OSError, socket.timeout) as error:
+            raise TemporaryFailure(f"SMTP login failed: {type(error).__name__}: {error}") from None
 
     def send(self, message: EmailMessage) -> SendResult:
         del message["X-CineBook-File"]

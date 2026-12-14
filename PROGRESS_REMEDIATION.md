@@ -1,6 +1,6 @@
 # Audit remediation & Gmail SMTP — progress
 
-Next step: Stage 4 (cont.) — frontend: admin Emails page; customer forgot-password + verify-email UI; then real Gmail delivery check.
+Next step: Stage 5 — screen edit/deactivate, menu soft delete, seat layout edits (migration 021).
 
 Resume with: `continue — read PROGRESS_REMEDIATION.md and resume from "Next step".`
 Tests run against an isolated DB only (`cinebook_test`, built from db/schema.sql + db/seed.sql). Never against `moviebooking`.
@@ -32,8 +32,8 @@ Tests run against an isolated DB only (`cinebook_test`, built from db/schema.sql
 - [x] Wire events: confirmation, payment receipt, cancellation, refund, show cancellation, reminders, welcome, OTP verify, password reset, admin alerts
 - [x] Worker: async delivery in maintenance loop, retries/backoff, timeout, failure logging
   - Backend done: migration 020_email, app/mail (outbox/smtp/ses), app/notifications.py, admin_emails router, auth codes; tests/test_email.py (11). 6 older tests updated to read the multipart .eml / count per kind. 221+20 pass.
-- [~] Admin: dashboard, retry/resend, SMTP connection test, test email, masking
-- [ ] Real Gmail delivery verified
+- [x] Admin: dashboard, retry/resend, SMTP connection test, test email, masking (Emails.jsx), forgot-password page, verify banner
+- [x] Real Gmail delivery verified (cinebook_test DB): valid login OK; wrong password refused (Gmail hangs up, reported as sign-in failure, password not echoed); 5 emails SENT/ACCEPTED by smtp.gmail.com 250; IMAP: all 5 in INBOX, 0 in Spam
 
 ## Stage 5 — Admin usability (P2)
 - [ ] Screen edit/deactivate; menu soft delete; seat layout edits that keep seat ids

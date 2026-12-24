@@ -230,8 +230,3 @@ PostgreSQL and are skipped when it is unreachable. With the real model, the chat
 ## Author
 
 **Saikishor**: [@saikishorr](https://github.com/saikishorr)
-
-
-
-5aa6a-fa687 
-2618f-d1435
